@@ -245,7 +245,7 @@ const styles = StyleSheet.create({
     scroll: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 22, paddingBottom: 30 },
 
     logoWrap: { alignItems: 'center', marginBottom: 24 },
-    logo: { width: 240, height: 62 },
+    logo: { width: '100%', height: 100, borderRadius: 50 },
 
     card: {
         backgroundColor: colors.card,

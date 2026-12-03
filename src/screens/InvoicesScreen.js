@@ -539,9 +539,9 @@ export default function InvoicesScreen({ navigation, route }) {
             >
                 <Header
                     title="Invoices"
-                    subtitle={`${totalCount} sales records`}
-                    bottomSpace={28}
-                    actions={[{ icon: 'add', onPress: goNewSale }]}
+                    // subtitle={`${totalCount} sales records`}
+                    bottomSpace={18}
+                    // actions={[{ icon: 'add', onPress: goNewSale }]}
                 />
 
                 <Animated.View
@@ -600,7 +600,7 @@ export default function InvoicesScreen({ navigation, route }) {
                     </View>
 
                     {/* Stats */}
-                    <View style={s.statRow}>
+                    {/* <View style={s.statRow}>
                         <View style={[s.card, s.statCard]}>
                             <Text style={s.statLabel}>Total Invoices</Text>
                             <Text style={s.statValue}>{totalCount} Invoices</Text>
@@ -611,9 +611,9 @@ export default function InvoicesScreen({ navigation, route }) {
                                 {money(revenue)}
                             </Text>
                         </View>
-                    </View>
+                    </View> */}
 
-                    <View style={[s.card, s.posCard]}>
+                    {/* <View style={[s.card, s.posCard]}>
                         <View style={{ flex: 1 }}>
                             <Text style={s.statLabel}>Fast POS Billing</Text>
                             <Text style={s.posSub}>Scan barcodes & create bill</Text>
@@ -631,7 +631,7 @@ export default function InvoicesScreen({ navigation, route }) {
                                 </LinearGradient>
                             )}
                         </Pressable>
-                    </View>
+                    </View> */}
 
                     {/* Invoice list */}
                     <Animated.View
@@ -695,7 +695,7 @@ export default function InvoicesScreen({ navigation, route }) {
                                             <Text style={s.amount}>{money(inv.amount)}</Text>
                                         </View>
 
-                                        <View style={s.rowBottom}>
+                                        {/* <View style={s.rowBottom}>
                                             <View style={s.itemsChip}>
                                                 <Ionicons name="cube-outline" size={14} color={colors.slate} />
                                                 <Text style={s.itemsText}>
@@ -737,7 +737,7 @@ export default function InvoicesScreen({ navigation, route }) {
                                                     <Ionicons name="trash-outline" size={17} color={colors.slate} />
                                                 </Pressable>
                                             </View>
-                                        </View>
+                                        </View> */}
                                     </Pressable>
                                 );
                             })

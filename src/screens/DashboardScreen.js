@@ -17,6 +17,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import Svg, { Defs, LinearGradient as SvgGradient, Path, Stop } from 'react-native-svg';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Header } from '../components/Header';
 import { useAuth } from '../context/AuthContext';
 import { homeService } from '../services/homeService';
@@ -107,6 +108,7 @@ const toLine = (pts) =>
 const CHART_H = 170;
 const SPARK_H = 56;
 const ITEM_COUNT = 10;
+const IOS_PICKER_H = 190;
 
 /* ------------------------------------------------------------------ */
 /*  SCREEN                                                             */
@@ -114,6 +116,7 @@ const ITEM_COUNT = 10;
 
 export default function DashboardScreen({ navigation }) {
     const { user, signOut } = useAuth();
+    const insets = useSafeAreaInsets();
 
     const [period, setPeriod] = useState('This Year');
     const [mode, setMode] = useState('weeks'); // 'weeks' | 'months'
@@ -124,12 +127,12 @@ export default function DashboardScreen({ navigation }) {
     const [sparkW, setSparkW] = useState(0);
     const chartScroll = useRef(null);
 
-    // Custom date range state
+    // Custom date range state (draft + applied kept separate)
     const [customModal, setCustomModal] = useState(false);
     const [fromDate, setFromDate] = useState('');
     const [toDate, setToDate] = useState('');
     const [appliedCustom, setAppliedCustom] = useState(null);
-    const [iosPicker, setIosPicker] = useState(null); // { which, value }
+    const [iosPicker, setIosPicker] = useState(null); // { which: 'from' | 'to', value: Date }
 
     const rawName = user?.name || user?.full_name || user?.business_name || 'there';
     const name = rawName ? rawName.charAt(0).toUpperCase() + rawName.slice(1) : 'there';
@@ -253,37 +256,76 @@ export default function DashboardScreen({ navigation }) {
         fetchDashboard(period, true, appliedCustom);
     };
 
+    /* ---------- custom modal open / close ---------- */
+    const openCustomModal = () => {
+        setFromDate(appliedCustom?.from || '');
+        setToDate(appliedCustom?.to || '');
+        setIosPicker(null);
+        setCustomModal(true);
+    };
+
+    const closeCustomModal = () => {
+        setCustomModal(false);
+        setIosPicker(null);
+    };
+
     /* ---------- custom date picker helpers ---------- */
     const openDatePicker = (which) => {
         const current = which === 'from' ? fromDate : toDate;
         const base = current ? parseISO(current) : new Date();
-        const commit = (d) => (which === 'from' ? setFromDate(isoDate(d)) : setToDate(isoDate(d)));
 
         if (Platform.OS === 'android') {
+            // Android: native dialog already returns a finalised value on 'set'
             DateTimePickerAndroid.open({
                 value: base,
                 mode: 'date',
                 onChange: (event, d) => {
-                    if (event.type === 'set' && d) commit(d);
+                    if (event.type === 'set' && d) {
+                        if (which === 'from') setFromDate(isoDate(d));
+                        else setToDate(isoDate(d));
+                    }
                 },
             });
-        } else {
-            setIosPicker({ which, value: base });
+            return;
         }
+
+        // iOS: show inline spinner inside the SAME modal (no second Modal)
+        setIosPicker({ which, value: base });
     };
 
+    const confirmIosPicker = () => {
+        if (!iosPicker) return;
+        const val = isoDate(iosPicker.value);
+        if (iosPicker.which === 'from') setFromDate(val);
+        else setToDate(val);
+        setIosPicker(null);
+    };
+
+    const cancelIosPicker = () => setIosPicker(null);
+
     const applyCustomRange = () => {
-        if (!fromDate && !toDate) {
+        // If the iOS spinner is still open, commit its value first
+        let from = fromDate;
+        let to = toDate;
+        if (Platform.OS === 'ios' && iosPicker) {
+            const val = isoDate(iosPicker.value);
+            if (iosPicker.which === 'from') from = val;
+            else to = val;
+        }
+
+        if (!from && !to) {
             Alert.alert('Select range', 'Choose at least a From or To date.');
             return;
         }
-        if (fromDate && toDate && fromDate > toDate) {
+        if (from && to && from > to) {
             Alert.alert('Invalid range', '"From" date must be earlier than "To" date.');
             return;
         }
-        const range = { from: fromDate, to: toDate };
+        const range = { from, to };
+        setFromDate(from);
+        setToDate(to);
         setAppliedCustom(range);
-        setCustomModal(false);
+        closeCustomModal();
         setPeriod('Custom');
         fetchDashboard('Custom', true, range);
     };
@@ -403,7 +445,7 @@ export default function DashboardScreen({ navigation }) {
         );
     };
 
-    /* ---------- business summary (owner/firm/mobile from live profile/user) ---------- */
+    /* ---------- business summary ---------- */
     const profileUser = data?.user || user || {};
     const firmName = profileUser.business_name || profileUser.firm || 'BillBook Store';
     const ownerName = user?.isGuest
@@ -428,6 +470,9 @@ export default function DashboardScreen({ navigation }) {
             ? `${appliedCustom.from || 'Start'} to ${appliedCustom.to || 'Today'}`
             : period;
 
+    // which field is highlighted while the iOS spinner is open
+    const activeField = Platform.OS === 'ios' ? iosPicker?.which : null;
+
     return (
         <View style={{ flex: 1, backgroundColor: colors.bg }}>
             <ScrollView
@@ -441,11 +486,6 @@ export default function DashboardScreen({ navigation }) {
                     avatar={name.charAt(0)}
                     subtitle={`${greeting},`}
                     title={name}
-                    bottomSpace={24}
-                    actions={[
-                        { icon: 'notifications-outline', badge: lowStockCount > 0, onPress: () => soon('Notifications') },
-                        { icon: 'log-out-outline', onPress: signOut },
-                    ]}
                 />
 
                 {/* ---------- Date, summary line, period filter ---------- */}
@@ -478,7 +518,7 @@ export default function DashboardScreen({ navigation }) {
                             );
                         })}
                         <Pressable
-                            onPress={() => setCustomModal(true)}
+                            onPress={openCustomModal}
                             style={[styles.chip, period === 'Custom' && styles.chipActive]}
                         >
                             <Ionicons
@@ -813,61 +853,103 @@ export default function DashboardScreen({ navigation }) {
                 </Text>
             </ScrollView>
 
-            {/* Custom Date Range Modal */}
+            {/* ---------- Custom Date Range Modal (single modal, iOS picker is inline) ---------- */}
             <Modal
                 visible={customModal}
                 transparent
                 animationType="slide"
-                onRequestClose={() => setCustomModal(false)}
+                onRequestClose={closeCustomModal}
             >
-                <Pressable style={styles.modalBackdrop} onPress={() => setCustomModal(false)}>
-                    <Pressable style={styles.modalSheet} onPress={() => {}}>
+                <View style={styles.modalRoot}>
+                    <Pressable
+                        style={StyleSheet.absoluteFill}
+                        onPress={closeCustomModal}
+                    />
+                    <View
+                        style={[styles.modalSheet, { paddingBottom: Math.max(insets.bottom, 18) }]}
+                    >
                         <View style={styles.modalHead}>
                             <Text style={styles.modalTitle}>Custom Date Range</Text>
-                            <Pressable onPress={() => setCustomModal(false)} hitSlop={10}>
+                            <Pressable onPress={closeCustomModal} hitSlop={12}>
                                 <Ionicons name="close" size={22} color={colors.navy} />
                             </Pressable>
                         </View>
 
                         <View style={styles.modalDateRow}>
-                            <Pressable style={styles.modalDateField} onPress={() => openDatePicker('from')}>
-                                <View style={{ flex: 1 }}>
+                            <Pressable
+                                style={[
+                                    styles.modalDateField,
+                                    activeField === 'from' && styles.modalDateFieldActive,
+                                ]}
+                                onPress={() => openDatePicker('from')}
+                                android_ripple={{ color: '#E6ECF4' }}
+                            >
+                                <View style={{ flex: 1 }} pointerEvents="none">
                                     <Text style={styles.modalDateLabel}>FROM</Text>
                                     <Text style={[styles.modalDateVal, !fromDate && { color: colors.muted }]}>
                                         {displayDate(fromDate)}
                                     </Text>
                                 </View>
-                                <Ionicons name="calendar-outline" size={18} color={colors.slate} />
+                                <Ionicons
+                                    name="calendar-outline"
+                                    size={18}
+                                    color={activeField === 'from' ? colors.orange : colors.slate}
+                                />
                             </Pressable>
 
-                            <Pressable style={styles.modalDateField} onPress={() => openDatePicker('to')}>
-                                <View style={{ flex: 1 }}>
+                            <Pressable
+                                style={[
+                                    styles.modalDateField,
+                                    activeField === 'to' && styles.modalDateFieldActive,
+                                ]}
+                                onPress={() => openDatePicker('to')}
+                                android_ripple={{ color: '#E6ECF4' }}
+                            >
+                                <View style={{ flex: 1 }} pointerEvents="none">
                                     <Text style={styles.modalDateLabel}>TO</Text>
                                     <Text style={[styles.modalDateVal, !toDate && { color: colors.muted }]}>
                                         {displayDate(toDate)}
                                     </Text>
                                 </View>
-                                <Ionicons name="calendar-outline" size={18} color={colors.slate} />
+                                <Ionicons
+                                    name="calendar-outline"
+                                    size={18}
+                                    color={activeField === 'to' ? colors.orange : colors.slate}
+                                />
                             </Pressable>
                         </View>
 
+                        {/* iOS inline spinner: normal layout flow, fixed height, no overlap */}
                         {Platform.OS === 'ios' && iosPicker?.value ? (
-                            <DateTimePicker
-                                value={iosPicker.value}
-                                mode="date"
-                                display="spinner"
-                                themeVariant="light"
-                                onChange={(_, d) => {
-                                    if (!d) return;
-                                    setIosPicker((p) => (p ? { ...p, value: d } : p));
-                                    if (iosPicker.which === 'from') setFromDate(isoDate(d));
-                                    else setToDate(isoDate(d));
-                                }}
-                                style={{ height: 180 }}
-                            />
+                            <View style={styles.inlinePicker}>
+                                <View style={styles.pickerHead}>
+                                    <Pressable onPress={cancelIosPicker} hitSlop={12}>
+                                        <Text style={styles.pickerCancel}>Cancel</Text>
+                                    </Pressable>
+                                    <Text style={styles.pickerTitle}>
+                                        {iosPicker.which === 'from' ? 'From date' : 'To date'}
+                                    </Text>
+                                    <Pressable onPress={confirmIosPicker} hitSlop={12}>
+                                        <Text style={styles.pickerDone}>Done</Text>
+                                    </Pressable>
+                                </View>
+                                <View style={styles.pickerBody}>
+                                    <DateTimePicker
+                                        value={iosPicker.value}
+                                        mode="date"
+                                        display="spinner"
+                                        themeVariant="light"
+                                        textColor={colors.navy}
+                                        onChange={(event, d) => {
+                                            if (d) setIosPicker((p) => (p ? { ...p, value: d } : p));
+                                        }}
+                                        style={styles.iosPickerView}
+                                    />
+                                </View>
+                            </View>
                         ) : null}
 
-                        <Pressable onPress={applyCustomRange} style={{ marginTop: 14 }}>
+                        <Pressable onPress={applyCustomRange} style={{ marginTop: 16 }}>
                             <LinearGradient
                                 colors={colors.gradientOrange}
                                 start={{ x: 0, y: 0 }}
@@ -877,8 +959,8 @@ export default function DashboardScreen({ navigation }) {
                                 <Text style={styles.modalApplyText}>Apply Range</Text>
                             </LinearGradient>
                         </Pressable>
-                    </Pressable>
-                </Pressable>
+                    </View>
+                </View>
             </Modal>
         </View>
     );
@@ -1077,8 +1159,22 @@ const styles = StyleSheet.create({
     },
 
     /* custom date range modal */
-    modalBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(11,46,89,0.35)', justifyContent: 'flex-end' },
-    modalSheet: { backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 18, paddingBottom: 30 },
+    modalRoot: {
+        position: 'absolute',
+        top: 0,
+        bottom: 0,
+        left: 0,
+        right: 0,
+        justifyContent: 'flex-end',
+        backgroundColor: 'rgba(11,46,89,0.35)',
+    },
+    modalSheet: {
+        backgroundColor: '#fff',
+        borderTopLeftRadius: 24,
+        borderTopRightRadius: 24,
+        paddingHorizontal: 18,
+        paddingTop: 18,
+    },
     modalHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 },
     modalTitle: { fontSize: 16, fontFamily: fonts.bold, color: colors.navy },
     modalDateRow: { flexDirection: 'row', gap: 10 },
@@ -1090,9 +1186,48 @@ const styles = StyleSheet.create({
         borderRadius: 14,
         paddingHorizontal: 12,
         paddingVertical: 10,
+        borderWidth: 1.5,
+        borderColor: 'transparent',
+    },
+    modalDateFieldActive: {
+        borderColor: colors.orange,
+        backgroundColor: '#FFF7F0',
     },
     modalDateLabel: { fontFamily: fonts.bold, fontSize: 10, letterSpacing: 0.8, color: colors.muted },
     modalDateVal: { fontFamily: fonts.semibold, fontSize: 14, color: colors.text, marginTop: 2 },
     modalApplyBtn: { height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
     modalApplyText: { fontFamily: fonts.bold, fontSize: 15, color: '#fff' },
+
+    /* iOS inline picker (inside the same modal) */
+    inlinePicker: {
+        marginTop: 14,
+        backgroundColor: '#F8F9FC',
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: '#E8ECF2',
+        overflow: 'hidden',
+    },
+    pickerHead: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 16,
+        paddingVertical: 12,
+        borderBottomWidth: 1,
+        borderBottomColor: '#EEF1F6',
+        backgroundColor: '#fff',
+    },
+    pickerTitle: { fontFamily: fonts.bold, fontSize: 15, color: colors.navy },
+    pickerCancel: { fontFamily: fonts.semibold, fontSize: 15, color: colors.muted },
+    pickerDone: { fontFamily: fonts.bold, fontSize: 15, color: colors.orange },
+    pickerBody: {
+        height: IOS_PICKER_H,
+        alignItems: 'center',
+        justifyContent: 'center',
+        overflow: 'hidden',
+    },
+    iosPickerView: {
+        width: '100%',
+        height: IOS_PICKER_H,
+    },
 });

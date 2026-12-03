@@ -6,6 +6,11 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#FFFFFF"
+    },
     "ios": {
       "supportsTablet": true
     },
@@ -29,6 +34,14 @@
           "cameraPermission": "Allow $(PRODUCT_NAME) to access your camera to scan product barcodes",
           "recordAudioAndroid": false,
           "barcodeScannerEnabled": true
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow $(PRODUCT_NAME) to access your photos to upload product images.",
+          "cameraPermission": "Allow $(PRODUCT_NAME) to access your camera to capture product photos.",
+          "microphonePermission": false
         }
       ]
     ]

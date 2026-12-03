@@ -309,9 +309,9 @@ export default function CustomersScreen({ navigation }) {
             >
                 <Header
                     title="Customers"
-                    subtitle={`${totalCount || customers.length} parties`}
-                    bottomSpace={28}
-                    actions={[{ icon: 'person-add-outline', onPress: openAddModal }]}
+                    // subtitle={`${totalCount || customers.length} parties`}
+                    bottomSpace={18}
+                    // actions={[{ icon: 'person-add-outline', onPress: openAddModal }]}
                 />
 
                 <Animated.View style={[s.body, introStyle]}>
@@ -351,15 +351,15 @@ export default function CustomersScreen({ navigation }) {
                             <Text style={s.statLabel}>Total Customers</Text>
                             <Text style={s.statValue}>{filtered.length}</Text>
                         </View>
-                        <View style={[s.card, s.statCard]}>
+                        {/* <View style={[s.card, s.statCard]}>
                             <Text style={s.statLabel}>Outstanding</Text>
                             <Text style={[s.statValue, { color: totalOutstanding > 0 ? colors.danger : colors.success }]} numberOfLines={1} adjustsFontSizeToFit>
                                 {money(totalOutstanding)}
                             </Text>
-                        </View>
+                        </View> */}
                     </View>
 
-                    <View style={[s.card, s.posCard]}>
+                    {/* <View style={[s.card, s.posCard]}>
                         <View style={{ flex: 1 }}>
                             <Text style={s.statLabel}>Total Sales</Text>
                             <Text style={[s.statValue, { color: colors.success }]} numberOfLines={1} adjustsFontSizeToFit>
@@ -379,7 +379,7 @@ export default function CustomersScreen({ navigation }) {
                                 </LinearGradient>
                             )}
                         </Pressable>
-                    </View>
+                    </View> */}
 
                     {loading && customers.length === 0 ? (
                         <View style={[s.card, s.empty]}>
@@ -415,10 +415,10 @@ export default function CustomersScreen({ navigation }) {
                                                 {c.phone || '—'}{c.email ? ` · ${c.email}` : ''}
                                             </Text>
                                         </View>
-                                        <View style={[s.badge, { backgroundColor: st.bg }]}>
+                                        {/* <View style={[s.badge, { backgroundColor: st.bg }]}>
                                             <View style={[s.badgeDot, { backgroundColor: st.fg }]} />
                                             <Text style={[s.badgeText, { color: st.fg }]}>{c.status}</Text>
-                                        </View>
+                                        </View> */}
                                     </View>
 
                                     <View style={s.rowMid}>
@@ -430,15 +430,15 @@ export default function CustomersScreen({ navigation }) {
                                             <Text style={s.metaLabel}>Invoices</Text>
                                             <Text style={s.metaValue}>{c.invoices}</Text>
                                         </View>
-                                        <View style={{ flex: 1 }}>
+                                        {/* <View style={{ flex: 1 }}>
                                             <Text style={s.metaLabel}>Outstanding</Text>
                                             <Text style={[s.metaValue, c.outstanding > 0 && { color: colors.danger }]}>
                                                 {money(c.outstanding)}
                                             </Text>
-                                        </View>
+                                        </View> */}
                                     </View>
 
-                                    <View style={s.rowBottom}>
+                                    {/* <View style={s.rowBottom}>
                                         <View style={s.itemsChip}>
                                             <Ionicons name="calendar-outline" size={14} color={colors.slate} />
                                             <Text style={s.itemsText}>Last: {c.lastInvoice}</Text>
@@ -457,7 +457,7 @@ export default function CustomersScreen({ navigation }) {
                                                 <Ionicons name="share-social-outline" size={17} color={colors.success} />
                                             </Pressable>
                                         </View>
-                                    </View>
+                                    </View> */}
                                 </Pressable>
                             );
                         })

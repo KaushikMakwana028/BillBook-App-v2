@@ -109,7 +109,7 @@ export default function MoreScreen({ navigation }) {
     return (
         <View style={s.screen}>
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 140 }}>
-                <Header title="More" subtitle="Settings & tools" bottomSpace={28} />
+                <Header title="More tools" bottomSpace={18} />
 
                 <Animated.View style={[s.body, introStyle]}>
                     {/* Business profile — featured card */}

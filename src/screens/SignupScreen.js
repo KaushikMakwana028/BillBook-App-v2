@@ -278,8 +278,8 @@ const styles = StyleSheet.create({
     },
     scroll: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: 20, paddingBottom: 30 },
 
-    logoWrap: { alignItems: 'center', marginBottom: 20 },
-    logo: { width: 220, height: 56 },
+    logoWrap: { alignItems: 'center', marginBottom: 24 },
+    logo: { width: '100%', height: 100, borderRadius: 50 },
 
     card: {
         backgroundColor: colors.card,

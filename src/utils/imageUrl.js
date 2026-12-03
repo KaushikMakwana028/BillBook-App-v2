@@ -17,7 +17,7 @@ export const resolveImageUrl = (imageUrl, type = 'product') => {
     return trimmed.replace(/https?:\/\/localhost\/kaushik\/billbook\/?/i, `${base}/`);
   }
 
-  if (/^(https?:|\/\/|data:image)/i.test(trimmed)) {
+  if (/^(https?:|\/\/|data:image|file:|content:|ph:|assets-library:)/i.test(trimmed)) {
     return trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
   }
 

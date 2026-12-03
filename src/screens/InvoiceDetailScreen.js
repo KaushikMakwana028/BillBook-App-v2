@@ -290,12 +290,12 @@ export default function InvoiceDetailScreen({ navigation, route }) {
                                 <Text style={s.metaLabel}>Items sold</Text>
                                 <Text style={s.metaValue}>{items.length}</Text>
                             </View>
-                            <View style={s.metaCol}>
+                            {/* <View style={s.metaCol}>
                                 <Text style={s.metaLabel}>Balance due</Text>
                                 <Text style={[s.metaValue, balance > 0 && { color: colors.danger }]}>
                                     {money(balance)}
                                 </Text>
-                            </View>
+                            </View> */}
                         </View>
                     </Animated.View>
 
@@ -365,10 +365,10 @@ export default function InvoiceDetailScreen({ navigation, route }) {
                             <Text style={s.sumLabel}>Amount paid</Text>
                             <Text style={[s.sumValue, { color: colors.success }]}>{money(paid)}</Text>
                         </View>
-                        <View style={s.sumRow}>
+                        {/* <View style={s.sumRow}>
                             <Text style={s.sumLabel}>Balance due</Text>
                             <Text style={[s.sumValue, balance > 0 && { color: colors.danger }]}>{money(balance)}</Text>
-                        </View>
+                        </View> */}
                     </Animated.View>
 
                     {/* Billed by */}

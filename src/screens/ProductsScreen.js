@@ -18,6 +18,7 @@ import {
     View,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -202,11 +203,17 @@ export default function ProductsScreen({ navigation }) {
                 categories.find((c) => String(c.id) === String(draft.categoryId))?.name ||
                 draft.category ||
                 'General';
+            const nextImage = draft.imageRemoved
+                ? ''
+                : draft.pickedImage?.uri || draft.image || '';
             const nextItem = {
                 ...draft,
+                image: nextImage,
                 category: catName,
                 sku: draft.barcode || draft.sku || `BB${String(Date.now()).slice(-6)}`,
             };
+            delete nextItem.pickedImage;
+            delete nextItem.imageRemoved;
             setItems((prev) => {
                 if (draft.id) return prev.map((p) => (p.id === draft.id ? nextItem : p));
                 return [{ ...nextItem, id: Date.now() }, ...prev];
@@ -218,7 +225,7 @@ export default function ProductsScreen({ navigation }) {
         setSaving(true);
         try {
             const catId = draft.categoryId || categories[0]?.id || '';
-            const payload = {
+            const baseFields = {
                 name: draft.name.trim(),
                 category: catId,
                 category_id: catId,
@@ -231,11 +238,77 @@ export default function ProductsScreen({ navigation }) {
                 barcode: (draft.barcode || '').trim(),
                 unit: (draft.unit || 'pc').trim(),
                 description: (draft.description || '').trim(),
+                status: 'active',
             };
+
+            // ------------------------------------------------------------------
+            // Build the multipart payload safely for every platform.
+            // ------------------------------------------------------------------
+            let payload;
+
+            if (draft.pickedImage?.uri) {
+                const asset = draft.pickedImage;
+
+                // 1. Normalise URI: iOS sometimes returns "ph://" (not uploadable)
+                //    and often appends "?..." which breaks RN's multipart serializer.
+                const rawUri = String(asset.uri || '');
+                const cleanUri = rawUri.split('#')[0].split('?')[0];
+
+                if (!cleanUri) {
+                    Alert.alert('Invalid image', 'Could not read the selected image. Please pick another.');
+                    setSaving(false);
+                    return;
+                }
+
+                // 2. Derive extension + mime type with guaranteed string fallbacks.
+                const extMatch = cleanUri.match(/\.([a-zA-Z0-9]+)$/);
+                const ext = (extMatch?.[1] || 'jpg').toLowerCase();
+                const mimeFromExt =
+                    ext === 'png' ? 'image/png'
+                        : ext === 'webp' ? 'image/webp'
+                            : ext === 'heic' || ext === 'heif' ? 'image/heic'
+                                : 'image/jpeg';
+                const mimeType = asset.mimeType || mimeFromExt;
+                const fileName = asset.fileName || `product_${Date.now()}.${ext}`;
+
+                // 3. Web target: RN's FormData part protocol doesn't work.
+                //    If ImagePicker supplied a real File/Blob, use it.
+                if (Platform.OS === 'web') {
+                    const file = asset.file; // expo-image-picker supplies this on web
+                    const formData = new FormData();
+                    Object.entries(baseFields).forEach(([k, v]) => formData.append(k, String(v ?? '')));
+                    if (draft.id) formData.append('id', String(draft.id));
+                    if (file) {
+                        formData.append('product_image', file, fileName);
+                    }
+                    payload = formData;
+                } else {
+                    // 4. Native: pass { uri, name, type } — all three must be strings.
+                    const formData = new FormData();
+                    Object.entries(baseFields).forEach(([k, v]) => formData.append(k, String(v ?? '')));
+                    if (draft.id) formData.append('id', String(draft.id));
+
+                    formData.append('product_image', {
+                        uri: cleanUri,
+                        name: fileName,
+                        type: mimeType,
+                    });
+
+                    payload = formData;
+                }
+            } else {
+                payload = {
+                    ...baseFields,
+                    ...(draft.id ? { id: draft.id } : {}),
+                    ...(draft.id && draft.imageRemoved
+                        ? { remove_image: 1, product_image: '', image: '' }
+                        : {}),
+                };
+            }
 
             let res;
             if (draft.id) {
-                res = await productService.updateProduct({ ...payload, id: draft.id });
+                res = await productService.updateProduct(payload);
             } else {
                 res = await productService.addProduct(payload);
             }
@@ -312,6 +385,7 @@ export default function ProductsScreen({ navigation }) {
                                     stock: '',
                                     unit: 'pc',
                                     description: '',
+                                    image: '',
                                 }),
                         },
                     ]}
@@ -504,9 +578,61 @@ function ProductEditor({ draft, categories, saving, isGuest, onClose, onSave }) 
         unit: draft.unit || 'pc',
         description: draft.description || '',
     });
+    const [image, setImage] = useState(draft.image || '');
+    const [pickedImage, setPickedImage] = useState(null);
+    const [imageRemoved, setImageRemoved] = useState(false);
+    const [imgError, setImgError] = useState(false);
     const [generatingBarcode, setGeneratingBarcode] = useState(false);
 
     const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+    const previewUri = imageRemoved ? '' : pickedImage?.uri || image;
+
+    const pickProductImage = async (source) => {
+        try {
+            const isCamera = source === 'camera';
+            const perm = isCamera
+                ? await ImagePicker.requestCameraPermissionsAsync()
+                : await ImagePicker.requestMediaLibraryPermissionsAsync();
+
+            if (!perm?.granted) {
+                Alert.alert(
+                    isCamera ? 'Camera Permission Required' : 'Photos Permission Required',
+                    `Please allow ${isCamera ? 'camera' : 'photo library'} access in Settings to select a product image.`,
+                    [
+                        { text: 'Cancel', style: 'cancel' },
+                        { text: 'Open Settings', onPress: () => Linking.openSettings() },
+                    ]
+                );
+                return;
+            }
+
+            const options = {
+                mediaTypes: ['images'],
+                allowsEditing: true,
+                aspect: [1, 1],
+                quality: 0.8,
+            };
+
+            const result = isCamera
+                ? await ImagePicker.launchCameraAsync(options)
+                : await ImagePicker.launchImageLibraryAsync(options);
+
+            if (!result.canceled && result.assets?.[0]?.uri) {
+                setPickedImage(result.assets[0]);
+                setImageRemoved(false);
+                setImgError(false);
+            }
+        } catch (err) {
+            Alert.alert('Image Picker Error', err?.message || 'Could not select image.');
+        }
+    };
+
+    const removeProductImage = () => {
+        setPickedImage(null);
+        setImage('');
+        setImageRemoved(true);
+        setImgError(false);
+    };
 
     const generateCode = async () => {
         if (isGuest) {
@@ -532,6 +658,9 @@ function ProductEditor({ draft, categories, saving, isGuest, onClose, onSave }) 
         if (!form.name.trim()) return Alert.alert('Name required', 'Please enter a product name.');
         onSave({
             ...form,
+            image,
+            pickedImage,
+            imageRemoved,
             price: Math.max(0, parseFloat(form.price) || 0),
             purchasePrice: Math.max(0, parseFloat(form.purchasePrice) || 0),
             stock: Math.max(0, parseInt(form.stock, 10) || 0),
@@ -554,6 +683,57 @@ function ProductEditor({ draft, categories, saving, isGuest, onClose, onSave }) 
                     </View>
 
                     <ScrollView style={s.sheetScroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+                        <View style={s.imgEditorCard}>
+                            <Pressable
+                                onPress={() => pickProductImage('gallery')}
+                                style={s.imgPreviewWrap}
+                            >
+                                {previewUri && !imgError ? (
+                                    <Image
+                                        source={{ uri: previewUri }}
+                                        style={s.imgPreview}
+                                        onError={() => setImgError(true)}
+                                    />
+                                ) : (
+                                    <View style={s.imgPlaceholder}>
+                                        <Ionicons name="image-outline" size={26} color={colors.blue} />
+                                        <Text style={s.imgPlaceholderText}>Photo</Text>
+                                    </View>
+                                )}
+                            </Pressable>
+
+                            <View style={s.imgControlsCol}>
+                                <Text style={s.imgEditorTitle}>Product Image</Text>
+                                <Text style={s.imgEditorSub}>
+                                    {previewUri ? 'Tap Gallery or Camera to replace' : 'Add photo from gallery or camera'}
+                                </Text>
+                                <View style={s.imgBtnRow}>
+                                    <Pressable
+                                        onPress={() => pickProductImage('gallery')}
+                                        style={s.imgActionBtn}
+                                    >
+                                        <Ionicons name="images-outline" size={14} color={colors.navy} />
+                                        <Text style={s.imgActionText}>Gallery</Text>
+                                    </Pressable>
+                                    <Pressable
+                                        onPress={() => pickProductImage('camera')}
+                                        style={s.imgActionBtn}
+                                    >
+                                        <Ionicons name="camera-outline" size={14} color={colors.navy} />
+                                        <Text style={s.imgActionText}>Camera</Text>
+                                    </Pressable>
+                                    {previewUri ? (
+                                        <Pressable
+                                            onPress={removeProductImage}
+                                            style={s.imgRemoveBtn}
+                                        >
+                                            <Ionicons name="trash-outline" size={14} color={colors.danger} />
+                                        </Pressable>
+                                    ) : null}
+                                </View>
+                            </View>
+                        </View>
+
                         <Field label="Name" value={form.name} onChangeText={(t) => set('name', t)} placeholder="e.g. Cotton Shirt" />
 
                         <View style={{ marginTop: 10 }}>
@@ -949,6 +1129,19 @@ const s = StyleSheet.create({
     sheetTitle: { fontFamily: fonts.bold, fontSize: 16, color: colors.navy },
     fieldLabel: { fontFamily: fonts.semibold, fontSize: 12, color: colors.slate, marginBottom: 6 },
     fieldInput: { height: 44, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: '#F9FAFC', paddingHorizontal: 12, fontFamily: fonts.semibold, fontSize: 14, color: colors.navy },
+
+    imgEditorCard: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 8, marginBottom: 4, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: '#F8FAFC' },
+    imgPreviewWrap: { width: 72, height: 72, borderRadius: 14, overflow: 'hidden', borderWidth: 1, borderColor: colors.border, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+    imgPreview: { width: '100%', height: '100%', resizeMode: 'cover' },
+    imgPlaceholder: { alignItems: 'center', justifyContent: 'center', gap: 2 },
+    imgPlaceholderText: { fontFamily: fonts.semibold, fontSize: 10.5, color: colors.blue },
+    imgControlsCol: { flex: 1 },
+    imgEditorTitle: { fontFamily: fonts.bold, fontSize: 13.5, color: colors.navy },
+    imgEditorSub: { fontFamily: fonts.medium, fontSize: 11.5, color: colors.muted, marginTop: 2 },
+    imgBtnRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 },
+    imgActionBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.border },
+    imgActionText: { fontFamily: fonts.bold, fontSize: 12, color: colors.navy },
+    imgRemoveBtn: { width: 30, height: 30, borderRadius: 10, backgroundColor: '#FDECEC', alignItems: 'center', justifyContent: 'center' },
 
     barcodeFieldRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     autoBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, height: 44, paddingHorizontal: 12, borderRadius: 12, backgroundColor: '#FFF3E4', borderWidth: 1, borderColor: '#FBD2A5' },
