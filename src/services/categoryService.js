@@ -2,8 +2,8 @@ import { ENDPOINTS } from '../config/api';
 import { apiClient } from './apiClient';
 
 export const categoryService = {
-  getCategories: async (params = {}) => {
-    return await apiClient.get(ENDPOINTS.GET_CATEGORIES, params);
+  getCategories: async (params = {}, options = {}) => {
+    return await apiClient.get(ENDPOINTS.GET_CATEGORIES, params, options);
   },
 
   getCategoryDetail: async (categoryId) => {

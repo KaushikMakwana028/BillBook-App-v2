@@ -407,22 +407,33 @@ export default function DashboardScreen({ navigation }) {
 
     const recentInvoices = useMemo(() => {
         const list = Array.isArray(data?.recent_sales) ? data.recent_sales : [];
-        return list.slice(0, 5).map((inv, idx) => ({
-            id: String(inv.invoice_number || inv.id || idx),
-            name: inv.customer_name || inv.party_name || `Invoice #${inv.invoice_number || inv.id}`,
-            amount: Number(inv.total_amount ?? inv.grand_total ?? 0) || 0,
-            date: inv.sale_date || inv.date || inv.created_at || '',
-            raw: inv,
-        }));
+        return list.slice(0, 5).map((inv, idx) => {
+            const rawStatus = String(inv.status || inv.payment_status || 'paid').toLowerCase();
+            const statusLabel =
+                rawStatus === 'pending' ? 'Pending' : rawStatus === 'cancelled' ? 'Cancelled' : 'Paid';
+            return {
+                id: String(inv.invoice_number || inv.id || idx),
+                saleId: inv.id,
+                invoiceNo: String(inv.invoice_number || inv.id || ''),
+                name: inv.customer_name || inv.party_name || `Invoice #${inv.invoice_number || inv.id}`,
+                customerPhone: String(inv.customer_phone || inv.phone || ''),
+                statusLabel,
+                amount: Number(inv.total_amount ?? inv.grand_total ?? 0) || 0,
+                date: inv.sale_date || inv.date || inv.created_at || '',
+                raw: inv,
+            };
+        });
     }, [data]);
 
     const lowStock = useMemo(
         () =>
             lowStockList.slice(0, 5).map((p, idx) => ({
                 id: String(p.id || idx),
+                rawId: p.id,
                 name: p.name || p.product_name || 'Product',
                 price: Number(p.price ?? p.sale_price ?? 0) || 0,
                 qty: Number(p.quantity ?? p.stock ?? 0) || 0,
+                raw: p,
             })),
         [lowStockList]
     );
@@ -733,7 +744,29 @@ export default function DashboardScreen({ navigation }) {
                             </Text>
                         ) : (
                             recentInvoices.map((inv, i) => (
-                                <View key={inv.id} style={[styles.invRow, i > 0 && styles.invRowBorder]}>
+                                <Pressable
+                                    key={inv.id}
+                                    onPress={() =>
+                                        navigation.navigate('InvoiceDetail', {
+                                            invoice: {
+                                                id: inv.saleId || inv.id,
+                                                no: inv.invoiceNo,
+                                                date: inv.date,
+                                                customer: inv.name,
+                                                phone: inv.customerPhone,
+                                                status: inv.statusLabel,
+                                                amount: inv.amount,
+                                                items: [],
+                                                raw: inv.raw,
+                                            },
+                                        })
+                                    }
+                                    style={({ pressed }) => [
+                                        styles.invRow,
+                                        i > 0 && styles.invRowBorder,
+                                        pressed && { opacity: 0.7 },
+                                    ]}
+                                >
                                     <View style={{ flex: 1, paddingRight: 8 }}>
                                         <Text style={styles.invName} numberOfLines={1}>{inv.name}</Text>
                                         <Text style={styles.invId} numberOfLines={1}>{inv.id}</Text>
@@ -744,7 +777,7 @@ export default function DashboardScreen({ navigation }) {
                                         </View>
                                         <Text style={styles.invDate}>{inv.date}</Text>
                                     </View>
-                                </View>
+                                </Pressable>
                             ))
                         )}
 
@@ -802,7 +835,20 @@ export default function DashboardScreen({ navigation }) {
                             </Text>
                         ) : (
                             lowStock.map((p, i) => (
-                                <View key={p.id} style={[styles.invRow, i > 0 && styles.invRowBorder]}>
+                                <Pressable
+                                    key={p.id}
+                                    onPress={() =>
+                                        navigation.navigate('Products', {
+                                            editProductId: p.rawId || p.id,
+                                            initialProduct: p.raw,
+                                        })
+                                    }
+                                    style={({ pressed }) => [
+                                        styles.invRow,
+                                        i > 0 && styles.invRowBorder,
+                                        pressed && { opacity: 0.7 },
+                                    ]}
+                                >
                                     <View style={{ flex: 1 }}>
                                         <Text style={styles.invName}>{p.name}</Text>
                                         <Text style={styles.invId}>{money(p.price)}</Text>
@@ -810,7 +856,7 @@ export default function DashboardScreen({ navigation }) {
                                     <View style={styles.qtyPill}>
                                         <Text style={styles.qtyText}>Qty: {p.qty}</Text>
                                     </View>
-                                </View>
+                                </Pressable>
                             ))
                         )}
                     </View>

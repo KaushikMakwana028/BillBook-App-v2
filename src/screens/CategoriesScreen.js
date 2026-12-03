@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -18,9 +18,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Header } from '../components/Header';
+import { PaginationBar } from '../components/PaginationBar';
 import { useAuth } from '../context/AuthContext';
 import { categoryService } from '../services/categoryService';
+import { useDebouncedValue } from '../utils/useDebouncedValue';
 import { colors, fonts } from '../theme';
+
+const PAGE_SIZE = 10;
 
 const SEED = [
     { id: 'cat1', name: 'Apparel', status: 'active', productCount: 12 },
@@ -31,7 +35,7 @@ const SEED = [
 const normalizeCategory = (c) => ({
     id: c.id,
     name: c.name || '',
-    status: c.status === 'inactive' ? 'inactive' : 'active',
+    status: c.status === 'inactive' || Number(c.isActive ?? 1) === 0 ? 'inactive' : 'active',
     productCount: Number(c.product_count ?? c.productCount ?? c.products_count ?? 0) || 0,
 });
 
@@ -41,9 +45,14 @@ export default function CategoriesScreen({ navigation }) {
     const isGuest = Boolean(user?.isGuest);
 
     const [items, setItems] = useState(isGuest ? SEED : []);
+    const [totalCount, setTotalCount] = useState(isGuest ? SEED.length : 0);
+    const [totalPagesApi, setTotalPagesApi] = useState(1);
+    const [page, setPage] = useState(1);
+
     const [loading, setLoading] = useState(!isGuest);
     const [refreshing, setRefreshing] = useState(false);
     const [search, setSearch] = useState('');
+    const debouncedSearch = useDebouncedValue(search, 300);
     const [name, setName] = useState('');
     const [adding, setAdding] = useState(false);
 
@@ -52,8 +61,12 @@ export default function CategoriesScreen({ navigation }) {
     const [editStatus, setEditStatus] = useState('active');
     const [savingEdit, setSavingEdit] = useState(false);
 
+    const scrollRef = useRef(null);
+    const bodyY = useRef(0);
+    const listY = useRef(0);
+
     const loadCategories = useCallback(
-        async (isRefresh = false) => {
+        async (targetPage = page, isRefresh = false) => {
             if (isGuest) {
                 setLoading(false);
                 setRefreshing(false);
@@ -63,14 +76,32 @@ export default function CategoriesScreen({ navigation }) {
             else setLoading(true);
 
             try {
-                const res = await categoryService.getCategories(
-                    search.trim() ? { search: search.trim() } : {}
-                );
+                const params = {
+                    page: targetPage,
+                    limit: PAGE_SIZE,
+                    status: 'all',
+                };
+                if (debouncedSearch.trim()) {
+                    params.search = debouncedSearch.trim();
+                }
+
+                const res = await categoryService.getCategories(params, { useCache: false });
                 if (res?.status && res?.data) {
                     const list = Array.isArray(res.data) ? res.data : res.data.categories || [];
-                    setItems(list.map(normalizeCategory));
+                    const normalized = list.map(normalizeCategory);
+                    setItems(normalized);
+                    const total =
+                        res.data.total_rows !== undefined ? Number(res.data.total_rows) : normalized.length;
+                    const tPages =
+                        res.data.total_pages !== undefined
+                            ? Number(res.data.total_pages)
+                            : Math.max(1, Math.ceil(total / PAGE_SIZE));
+                    setTotalCount(total);
+                    setTotalPagesApi(Math.max(1, tPages));
                 } else {
                     setItems([]);
+                    setTotalCount(0);
+                    setTotalPagesApi(1);
                 }
             } catch (err) {
                 Alert.alert('Categories', err?.message || 'Failed to load categories.');
@@ -79,21 +110,44 @@ export default function CategoriesScreen({ navigation }) {
                 setRefreshing(false);
             }
         },
-        [isGuest, search]
+        [isGuest, page, debouncedSearch]
     );
 
     useEffect(() => {
         if (isGuest) return;
         let cancelled = false;
+        Promise.resolve().then(() => {
+            if (!cancelled) setLoading(true);
+        });
+        const params = {
+            page,
+            limit: PAGE_SIZE,
+            status: 'all',
+        };
+        if (debouncedSearch.trim()) {
+            params.search = debouncedSearch.trim();
+        }
+
         categoryService
-            .getCategories(search.trim() ? { search: search.trim() } : {})
+            .getCategories(params, { useCache: false })
             .then((res) => {
                 if (cancelled) return;
                 if (res?.status && res?.data) {
                     const list = Array.isArray(res.data) ? res.data : res.data.categories || [];
-                    setItems(list.map(normalizeCategory));
+                    const normalized = list.map(normalizeCategory);
+                    setItems(normalized);
+                    const total =
+                        res.data.total_rows !== undefined ? Number(res.data.total_rows) : normalized.length;
+                    const tPages =
+                        res.data.total_pages !== undefined
+                            ? Number(res.data.total_pages)
+                            : Math.max(1, Math.ceil(total / PAGE_SIZE));
+                    setTotalCount(total);
+                    setTotalPagesApi(Math.max(1, tPages));
                 } else {
                     setItems([]);
+                    setTotalCount(0);
+                    setTotalPagesApi(1);
                 }
             })
             .catch((err) => {
@@ -105,7 +159,7 @@ export default function CategoriesScreen({ navigation }) {
         return () => {
             cancelled = true;
         };
-    }, [isGuest, search]);
+    }, [isGuest, page, debouncedSearch]);
 
     const add = async () => {
         const trimmed = name.trim();
@@ -125,7 +179,8 @@ export default function CategoriesScreen({ navigation }) {
             const res = await categoryService.addCategory({ name: trimmed, status: 'active' });
             if (res?.status) {
                 setName('');
-                await loadCategories(true);
+                setPage(1);
+                await loadCategories(1, true);
             } else {
                 Alert.alert('Failed', res?.message || 'Could not add category.');
             }
@@ -163,7 +218,7 @@ export default function CategoriesScreen({ navigation }) {
             });
             if (res?.status) {
                 setEditing(null);
-                await loadCategories(true);
+                await loadCategories(page, true);
             } else {
                 Alert.alert('Update failed', res?.message || 'Could not update category.');
             }
@@ -188,7 +243,7 @@ export default function CategoriesScreen({ navigation }) {
                     try {
                         const res = await categoryService.deleteCategory(c.id);
                         if (res?.status) {
-                            setItems((prev) => prev.filter((x) => x.id !== c.id));
+                            await loadCategories(page, true);
                         } else {
                             Alert.alert('Delete failed', res?.message || 'Could not delete category.');
                         }
@@ -199,27 +254,54 @@ export default function CategoriesScreen({ navigation }) {
             },
         ]);
 
-    const visibleItems = isGuest && search.trim()
-        ? items.filter((c) => c.name.toLowerCase().includes(search.trim().toLowerCase()))
+    const filteredGuest = useMemo(() => {
+        if (!isGuest) return items;
+        const q = search.trim().toLowerCase();
+        return items.filter((c) => {
+            if (q && !c.name.toLowerCase().includes(q)) return false;
+            return true;
+        });
+    }, [items, isGuest, search]);
+
+    const effectiveTotal = isGuest ? filteredGuest.length : totalCount;
+    const totalPages = isGuest ? Math.max(1, Math.ceil(filteredGuest.length / PAGE_SIZE)) : totalPagesApi;
+    const safePage = Math.min(page, totalPages);
+    const visibleItems = isGuest
+        ? filteredGuest.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
         : items;
+
+    const goPage = (nextPage) => {
+        if (nextPage < 1 || nextPage > totalPages || nextPage === safePage) return;
+        setPage(nextPage);
+        scrollRef.current?.scrollTo({
+            y: Math.max(0, bodyY.current + listY.current - 12),
+            animated: true,
+        });
+    };
 
     return (
         <View style={s.screen}>
             <ScrollView
+                ref={scrollRef}
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={{ paddingBottom: 140 }}
                 keyboardShouldPersistTaps="handled"
                 refreshControl={
                     <RefreshControl
                         refreshing={refreshing}
-                        onRefresh={() => loadCategories(true)}
+                        onRefresh={() => loadCategories(page, true)}
                         tintColor={colors.orange}
                     />
                 }
             >
-                <Header title="Categories" subtitle={`${visibleItems.length} groups`} bottomSpace={28} onBack={() => navigation.goBack()} />
+                <Header title="Categories" subtitle={`${effectiveTotal} groups`} bottomSpace={28} onBack={() => navigation.goBack()} />
 
-                <View style={s.body}>
+                <View
+                    style={s.body}
+                    onLayout={(e) => {
+                        bodyY.current = e.nativeEvent.layout.y;
+                    }}
+                >
                     <View style={s.card}>
                         <Text style={s.sectionTitle}>Add category</Text>
                         <View style={s.addRow}>
@@ -254,20 +336,35 @@ export default function CategoriesScreen({ navigation }) {
                             <Ionicons name="search-outline" size={16} color={colors.muted} />
                             <TextInput
                                 value={search}
-                                onChangeText={setSearch}
+                                onChangeText={(t) => {
+                                    setSearch(t);
+                                    setPage(1);
+                                }}
                                 placeholder="Search categories..."
                                 placeholderTextColor={colors.muted}
                                 style={s.searchInput}
+                                returnKeyType="search"
                             />
                             {search ? (
-                                <Pressable hitSlop={8} onPress={() => setSearch('')}>
+                                <Pressable
+                                    hitSlop={8}
+                                    onPress={() => {
+                                        setSearch('');
+                                        setPage(1);
+                                    }}
+                                >
                                     <Ionicons name="close-circle" size={16} color={colors.muted} />
                                 </Pressable>
                             ) : null}
                         </View>
                     </View>
 
-                    <View style={s.card}>
+                    <View
+                        style={s.card}
+                        onLayout={(e) => {
+                            listY.current = e.nativeEvent.layout.y;
+                        }}
+                    >
                         {loading ? (
                             <View style={s.empty}>
                                 <ActivityIndicator color={colors.orange} size="small" />
@@ -276,7 +373,7 @@ export default function CategoriesScreen({ navigation }) {
                         ) : visibleItems.length === 0 ? (
                             <View style={s.empty}>
                                 <Ionicons name="pricetags-outline" size={30} color={colors.slate} />
-                                <Text style={s.emptyTitle}>No categories yet</Text>
+                                <Text style={s.emptyTitle}>No categories found</Text>
                             </View>
                         ) : (
                             visibleItems.map((c, idx) => (
@@ -307,6 +404,16 @@ export default function CategoriesScreen({ navigation }) {
                             ))
                         )}
                     </View>
+
+                    <PaginationBar
+                        page={safePage}
+                        totalPages={totalPages}
+                        totalRows={effectiveTotal}
+                        pageSize={PAGE_SIZE}
+                        currentCount={visibleItems.length}
+                        onPageChange={goPage}
+                        loading={loading}
+                    />
                 </View>
             </ScrollView>
 
@@ -388,6 +495,11 @@ const s = StyleSheet.create({
 
     searchBox: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#F3F5F9', borderRadius: 12, paddingHorizontal: 12, height: 40, marginTop: 10 },
     searchInput: { flex: 1, fontFamily: fonts.medium, fontSize: 13.5, color: colors.text, paddingVertical: 0 },
+    filterRow: { flexDirection: 'row', gap: 8, marginTop: 10 },
+    filterChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: '#fff' },
+    filterChipActive: { backgroundColor: colors.navy, borderColor: colors.navy },
+    filterChipText: { fontFamily: fonts.semibold, fontSize: 12, color: colors.navy },
+    filterChipTextActive: { color: '#fff' },
 
     row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 },
     rowBorder: { borderTopWidth: 1, borderTopColor: '#EEF1F6' },

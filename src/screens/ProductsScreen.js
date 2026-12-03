@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -24,11 +24,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Header } from '../components/Header';
 import { BarcodeView } from '../components/BarcodeView';
+import { PaginationBar } from '../components/PaginationBar';
 import { useAuth } from '../context/AuthContext';
 import { productService } from '../services/productService';
 import { categoryService } from '../services/categoryService';
 import { resolveProductImageUrl } from '../utils/imageUrl';
+import { useDebouncedValue } from '../utils/useDebouncedValue';
 import { colors, fonts } from '../theme';
+
+const PAGE_SIZE = 10;
 
 const money = (n) => {
     const [i, d] = Number(n || 0).toFixed(2).split('.');
@@ -55,6 +59,14 @@ const getEffectiveBarcode = (p) =>
 const normalizeProduct = (p) => {
     const rawImg = p.image || p.product_image || p.image_url || p.photo || p.img;
     const barcodeVal = String(p.barcode || p.sku || '').trim();
+    const productOwnActive =
+        p.isActive !== undefined
+            ? Number(p.isActive) === 1
+            : String(p.product_status || p.status || 'active').toLowerCase() !== 'inactive';
+    const categoryActive =
+        p.category_is_active !== undefined ? Number(p.category_is_active) === 1 : true;
+    const effectiveStatus =
+        p.status === 'inactive' || !productOwnActive || !categoryActive ? 'inactive' : 'active';
     return {
         id: p.id,
         name: p.name || '',
@@ -68,61 +80,104 @@ const normalizeProduct = (p) => {
         unit: p.unit || 'pc',
         description: p.description || '',
         image: resolveProductImageUrl(rawImg),
+        productStatus: productOwnActive ? 'active' : 'inactive',
+        categoryIsActive: categoryActive,
+        status: effectiveStatus,
     };
 };
 
-export default function ProductsScreen({ navigation }) {
+export default function ProductsScreen({ navigation, route }) {
     const { user } = useAuth();
     const isGuest = Boolean(user?.isGuest);
 
     const [items, setItems] = useState(isGuest ? SEED : []);
     const [categories, setCategories] = useState([]);
+    const [totalCount, setTotalCount] = useState(isGuest ? SEED.length : 0);
+    const [totalPagesApi, setTotalPagesApi] = useState(1);
+    const [page, setPage] = useState(1);
+
     const [loading, setLoading] = useState(!isGuest);
     const [refreshing, setRefreshing] = useState(false);
     const [query, setQuery] = useState('');
-    const [lowOnly, setLowOnly] = useState(false);
+    const debouncedQuery = useDebouncedValue(query, 300);
     const [selectedCatId, setSelectedCatId] = useState('');
 
     const [editing, setEditing] = useState(null);
     const [saving, setSaving] = useState(false);
     const [barcodeItem, setBarcodeItem] = useState(null);
 
+    const scrollRef = useRef(null);
+    const bodyY = useRef(0);
+    const listY = useRef(0);
+    const itemsRef = useRef(items);
+
+    useEffect(() => {
+        itemsRef.current = items;
+    }, [items]);
+
+    const loadCategories = useCallback(async () => {
+        if (isGuest) {
+            setCategories([
+                { id: 'cat1', name: 'Apparel' },
+                { id: 'cat2', name: 'Packaging' },
+                { id: 'cat3', name: 'Services' },
+            ]);
+            return;
+        }
+        try {
+            const catRes = await categoryService.getCategories({ status: 'all' }, { useCache: false });
+            if (catRes?.status && catRes?.data) {
+                const catList = Array.isArray(catRes.data) ? catRes.data : catRes.data.categories || [];
+                setCategories(catList);
+            }
+        } catch {
+            // ignore category fetch failure
+        }
+    }, [isGuest]);
+
     const loadCatalog = useCallback(
-        async (isRefresh = false) => {
+        async (targetPage = page, isRefresh = false) => {
             if (isGuest) {
-                setCategories([
-                    { id: 'cat1', name: 'Apparel' },
-                    { id: 'cat2', name: 'Packaging' },
-                    { id: 'cat3', name: 'Services' },
-                ]);
+                await loadCategories();
                 setLoading(false);
                 setRefreshing(false);
                 return;
             }
-            if (isRefresh) setRefreshing(true);
-            else setLoading(true);
+            if (isRefresh) {
+                setRefreshing(true);
+                loadCategories();
+            } else {
+                setLoading(true);
+            }
 
             try {
-                const params = { page: 1, limit: 100 };
-                if (query.trim()) params.search = query.trim();
-                if (lowOnly) params.stock_filter = 'low';
+                const params = {
+                    page: targetPage,
+                    limit: PAGE_SIZE,
+                };
+                if (debouncedQuery.trim()) params.search = debouncedQuery.trim();
                 if (selectedCatId) params.category_id = selectedCatId;
 
-                const [prodRes, catRes] = await Promise.all([
-                    productService.getProducts(params, { useCache: false }),
-                    categoryService.getCategories({ limit: 100 }),
-                ]);
+                const prodRes = await productService.getProducts(params, { useCache: false });
 
                 if (prodRes?.status && prodRes?.data) {
                     const list = Array.isArray(prodRes.data) ? prodRes.data : prodRes.data.products || [];
-                    setItems(list.map(normalizeProduct));
+                    const normalized = list.map(normalizeProduct);
+                    setItems(normalized);
+                    const total =
+                        prodRes.data.total_rows !== undefined
+                            ? Number(prodRes.data.total_rows)
+                            : normalized.length;
+                    const tPages =
+                        prodRes.data.total_pages !== undefined
+                            ? Number(prodRes.data.total_pages)
+                            : Math.max(1, Math.ceil(total / PAGE_SIZE));
+                    setTotalCount(total);
+                    setTotalPagesApi(Math.max(1, tPages));
                 } else {
                     setItems([]);
-                }
-
-                if (catRes?.status && catRes?.data) {
-                    const catList = Array.isArray(catRes.data) ? catRes.data : catRes.data.categories || [];
-                    setCategories(catList);
+                    setTotalCount(0);
+                    setTotalPagesApi(1);
                 }
             } catch (err) {
                 Alert.alert('Products', err?.message || 'Failed to load catalog.');
@@ -131,42 +186,57 @@ export default function ProductsScreen({ navigation }) {
                 setRefreshing(false);
             }
         },
-        [isGuest, query, lowOnly, selectedCatId]
+        [isGuest, page, debouncedQuery, selectedCatId, loadCategories]
     );
 
     useEffect(() => {
+        let cancelled = false;
+        Promise.resolve().then(() => {
+            if (!cancelled) loadCategories();
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [loadCategories]);
+
+    useEffect(() => {
         if (isGuest) {
-            Promise.resolve().then(() => {
-                setCategories([
-                    { id: 'cat1', name: 'Apparel' },
-                    { id: 'cat2', name: 'Packaging' },
-                    { id: 'cat3', name: 'Services' },
-                ]);
-                setLoading(false);
-            });
+            Promise.resolve().then(() => setLoading(false));
             return;
         }
         let cancelled = false;
-        const params = { page: 1, limit: 100 };
-        if (query.trim()) params.search = query.trim();
-        if (lowOnly) params.stock_filter = 'low';
+        Promise.resolve().then(() => {
+            if (!cancelled) setLoading(true);
+        });
+        const params = {
+            page,
+            limit: PAGE_SIZE,
+        };
+        if (debouncedQuery.trim()) params.search = debouncedQuery.trim();
         if (selectedCatId) params.category_id = selectedCatId;
 
-        Promise.all([
-            productService.getProducts(params, { useCache: false }),
-            categoryService.getCategories({ limit: 100 }),
-        ])
-            .then(([prodRes, catRes]) => {
+        productService
+            .getProducts(params, { useCache: false })
+            .then((prodRes) => {
                 if (cancelled) return;
                 if (prodRes?.status && prodRes?.data) {
                     const list = Array.isArray(prodRes.data) ? prodRes.data : prodRes.data.products || [];
-                    setItems(list.map(normalizeProduct));
+                    const normalized = list.map(normalizeProduct);
+                    setItems(normalized);
+                    const total =
+                        prodRes.data.total_rows !== undefined
+                            ? Number(prodRes.data.total_rows)
+                            : normalized.length;
+                    const tPages =
+                        prodRes.data.total_pages !== undefined
+                            ? Number(prodRes.data.total_pages)
+                            : Math.max(1, Math.ceil(total / PAGE_SIZE));
+                    setTotalCount(total);
+                    setTotalPagesApi(Math.max(1, tPages));
                 } else {
                     setItems([]);
-                }
-                if (catRes?.status && catRes?.data) {
-                    const catList = Array.isArray(catRes.data) ? catRes.data : catRes.data.categories || [];
-                    setCategories(catList);
+                    setTotalCount(0);
+                    setTotalPagesApi(1);
                 }
             })
             .catch((err) => {
@@ -179,13 +249,50 @@ export default function ProductsScreen({ navigation }) {
         return () => {
             cancelled = true;
         };
-    }, [isGuest, query, lowOnly, selectedCatId]);
+    }, [isGuest, page, debouncedQuery, selectedCatId]);
 
-    const filtered = useMemo(() => {
+    const editProductId = route?.params?.editProductId;
+    const initialProductParam = route?.params?.initialProduct;
+    useEffect(() => {
+        if (!editProductId && !initialProductParam) return;
+        let cancelled = false;
+        navigation?.setParams?.({ editProductId: undefined, initialProduct: undefined });
+        if (isGuest) {
+            Promise.resolve().then(() => {
+                if (cancelled) return;
+                const found = itemsRef.current.find((p) => String(p.id) === String(editProductId));
+                if (found) setEditing(found);
+                else if (initialProductParam) setEditing(normalizeProduct(initialProductParam));
+            });
+            return () => {
+                cancelled = true;
+            };
+        }
+        productService
+            .getProductDetail(editProductId || initialProductParam?.id)
+            .then((res) => {
+                if (cancelled) return;
+                const detail = res?.data?.product || res?.data || null;
+                if (res?.status && detail && detail.id) {
+                    setEditing(normalizeProduct(detail));
+                } else if (initialProductParam) {
+                    setEditing(normalizeProduct(initialProductParam));
+                }
+            })
+            .catch(() => {
+                if (!cancelled && initialProductParam) {
+                    setEditing(normalizeProduct(initialProductParam));
+                }
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [editProductId, initialProductParam, isGuest, navigation]);
+
+    const filteredGuest = useMemo(() => {
         if (!isGuest) return items;
         const q = query.trim().toLowerCase();
         return items.filter((p) => {
-            if (lowOnly && p.stock > LOW_STOCK) return false;
             if (selectedCatId && String(p.categoryId) !== String(selectedCatId)) return false;
             if (!q) return true;
             return (
@@ -195,7 +302,29 @@ export default function ProductsScreen({ navigation }) {
                 p.category.toLowerCase().includes(q)
             );
         });
-    }, [items, isGuest, query, lowOnly, selectedCatId]);
+    }, [items, isGuest, query, selectedCatId]);
+
+    const effectiveTotal = isGuest ? filteredGuest.length : totalCount;
+    const totalPages = isGuest ? Math.max(1, Math.ceil(filteredGuest.length / PAGE_SIZE)) : totalPagesApi;
+    const safePage = Math.min(page, totalPages);
+    const pageRows = isGuest
+        ? filteredGuest.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
+        : items;
+
+    const goPage = (nextPage) => {
+        if (nextPage < 1 || nextPage > totalPages || nextPage === safePage) return;
+        setPage(nextPage);
+        scrollRef.current?.scrollTo({
+            y: Math.max(0, bodyY.current + listY.current - 12),
+            animated: true,
+        });
+    };
+
+    const resetFilters = () => {
+        setQuery('');
+        setSelectedCatId('');
+        setPage(1);
+    };
 
     const save = async (draft) => {
         if (isGuest) {
@@ -210,6 +339,8 @@ export default function ProductsScreen({ navigation }) {
                 ...draft,
                 image: nextImage,
                 category: catName,
+                productStatus: draft.status || 'active',
+                status: draft.status || 'active',
                 sku: draft.barcode || draft.sku || `BB${String(Date.now()).slice(-6)}`,
             };
             delete nextItem.pickedImage;
@@ -238,7 +369,7 @@ export default function ProductsScreen({ navigation }) {
                 barcode: (draft.barcode || '').trim(),
                 unit: (draft.unit || 'pc').trim(),
                 description: (draft.description || '').trim(),
-                status: 'active',
+                status: draft.status || 'active',
             };
 
             // ------------------------------------------------------------------
@@ -249,10 +380,12 @@ export default function ProductsScreen({ navigation }) {
             if (draft.pickedImage?.uri) {
                 const asset = draft.pickedImage;
 
-                // 1. Normalise URI: iOS sometimes returns "ph://" (not uploadable)
-                //    and often appends "?..." which breaks RN's multipart serializer.
+                // 1. Normalise URI: keep Android content:// query params intact,
+                //    while stripping URL hash/query from file:// URIs if present.
                 const rawUri = String(asset.uri || '');
-                const cleanUri = rawUri.split('#')[0].split('?')[0];
+                const cleanUri = rawUri.startsWith('content://')
+                    ? rawUri
+                    : rawUri.split('#')[0].split('?')[0];
 
                 if (!cleanUri) {
                     Alert.alert('Invalid image', 'Could not read the selected image. Please pick another.');
@@ -315,7 +448,8 @@ export default function ProductsScreen({ navigation }) {
 
             if (res?.status) {
                 setEditing(null);
-                await loadCatalog(true);
+                setPage(1);
+                await loadCatalog(1, true);
             } else {
                 Alert.alert('Save failed', res?.message || 'Could not save product.');
             }
@@ -340,7 +474,7 @@ export default function ProductsScreen({ navigation }) {
                     try {
                         const res = await productService.deleteProduct(p.id);
                         if (res?.status) {
-                            setItems((prev) => prev.filter((x) => x.id !== p.id));
+                            await loadCatalog(page, true);
                         } else {
                             Alert.alert('Delete failed', res?.message || 'Could not delete product.');
                         }
@@ -354,20 +488,21 @@ export default function ProductsScreen({ navigation }) {
     return (
         <View style={s.screen}>
             <ScrollView
+                ref={scrollRef}
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={{ paddingBottom: 140 }}
                 keyboardShouldPersistTaps="handled"
                 refreshControl={
                     <RefreshControl
                         refreshing={refreshing}
-                        onRefresh={() => loadCatalog(true)}
+                        onRefresh={() => loadCatalog(page, true)}
                         tintColor={colors.orange}
                     />
                 }
             >
                 <Header
                     title="Products"
-                    subtitle={`${filtered.length} items`}
+                    subtitle={`${effectiveTotal} items`}
                     bottomSpace={28}
                     onBack={() => navigation.goBack()}
                     actions={[
@@ -391,31 +526,37 @@ export default function ProductsScreen({ navigation }) {
                     ]}
                 />
 
-                <View style={s.body}>
+                <View
+                    style={s.body}
+                    onLayout={(e) => {
+                        bodyY.current = e.nativeEvent.layout.y;
+                    }}
+                >
                     <View style={s.card}>
                         <View style={s.searchBox}>
                             <Ionicons name="search-outline" size={18} color={colors.muted} />
                             <TextInput
                                 value={query}
-                                onChangeText={setQuery}
+                                onChangeText={(t) => {
+                                    setQuery(t);
+                                    setPage(1);
+                                }}
                                 placeholder="Search product, barcode, category..."
                                 placeholderTextColor={colors.muted}
                                 style={s.searchInput}
+                                returnKeyType="search"
                             />
                             {query ? (
-                                <Pressable hitSlop={10} onPress={() => setQuery('')}>
+                                <Pressable
+                                    hitSlop={10}
+                                    onPress={() => {
+                                        setQuery('');
+                                        setPage(1);
+                                    }}
+                                >
                                     <Ionicons name="close-circle" size={18} color={colors.muted} />
                                 </Pressable>
                             ) : null}
-                        </View>
-
-                        <View style={s.chips}>
-                            <Pressable onPress={() => setLowOnly(false)} style={[s.chip, !lowOnly && s.chipActive]}>
-                                <Text style={[s.chipText, !lowOnly && s.chipTextActive]}>All</Text>
-                            </Pressable>
-                            <Pressable onPress={() => setLowOnly(true)} style={[s.chip, lowOnly && s.chipActive]}>
-                                <Text style={[s.chipText, lowOnly && s.chipTextActive]}>Low stock</Text>
-                            </Pressable>
                         </View>
 
                         {categories.length > 0 ? (
@@ -425,20 +566,29 @@ export default function ProductsScreen({ navigation }) {
                                 contentContainerStyle={s.catFilterRow}
                             >
                                 <Pressable
-                                    onPress={() => setSelectedCatId('')}
+                                    onPress={() => {
+                                        setSelectedCatId('');
+                                        setPage(1);
+                                    }}
                                     style={[s.catChip, !selectedCatId && s.catChipActive]}
                                 >
                                     <Text style={[s.catChipText, !selectedCatId && s.catChipTextActive]}>All Categories</Text>
                                 </Pressable>
                                 {categories.map((c) => {
                                     const active = String(selectedCatId) === String(c.id);
+                                    const catInactive = String(c.status || '').toLowerCase() === 'inactive' || Number(c.isActive) === 0;
                                     return (
                                         <Pressable
                                             key={String(c.id)}
-                                            onPress={() => setSelectedCatId(active ? '' : String(c.id))}
+                                            onPress={() => {
+                                                setSelectedCatId(active ? '' : String(c.id));
+                                                setPage(1);
+                                            }}
                                             style={[s.catChip, active && s.catChipActive]}
                                         >
-                                            <Text style={[s.catChipText, active && s.catChipTextActive]}>{c.name}</Text>
+                                            <Text style={[s.catChipText, active && s.catChipTextActive]}>
+                                                {c.name}{catInactive ? ' (Inactive)' : ''}
+                                            </Text>
                                         </Pressable>
                                     );
                                 })}
@@ -446,99 +596,138 @@ export default function ProductsScreen({ navigation }) {
                         ) : null}
                     </View>
 
-                    {loading ? (
-                        <View style={[s.card, s.empty]}>
-                            <ActivityIndicator color={colors.orange} size="small" />
-                            <Text style={s.pSku}>Loading products...</Text>
-                        </View>
-                    ) : filtered.length === 0 ? (
-                        <View style={[s.card, s.empty]}>
-                            <Ionicons name="cube-outline" size={30} color={colors.slate} />
-                            <Text style={s.emptyTitle}>No products</Text>
-                        </View>
-                    ) : (
-                        filtered.map((p) => {
-                            const low = p.stock <= LOW_STOCK;
-                            const code = getEffectiveBarcode(p);
-                            return (
-                                <Pressable
-                                    key={String(p.id)}
-                                    onPress={() => setEditing(p)}
-                                    style={({ pressed }) => [s.card, s.row, pressed && { transform: [{ scale: 0.99 }] }]}
-                                >
-                                    <View style={s.rowTop}>
-                                        {p.image ? (
-                                            <Image source={{ uri: p.image }} style={s.thumb} />
-                                        ) : (
-                                            <View style={s.thumbPlaceholder}>
-                                                <Ionicons name="cube-outline" size={20} color={colors.blue} />
+                    <View
+                        onLayout={(e) => {
+                            listY.current = e.nativeEvent.layout.y;
+                        }}
+                    >
+                        {loading ? (
+                            <View style={[s.card, s.empty]}>
+                                <ActivityIndicator color={colors.orange} size="small" />
+                                <Text style={s.pSku}>Loading products...</Text>
+                            </View>
+                        ) : pageRows.length === 0 ? (
+                            <View style={[s.card, s.empty]}>
+                                <Ionicons name="cube-outline" size={30} color={colors.slate} />
+                                <Text style={s.emptyTitle}>No products</Text>
+                                {(query || selectedCatId) ? (
+                                    <Pressable onPress={resetFilters} style={s.resetFilterBtn}>
+                                        <Text style={s.resetFilterText}>Clear filters</Text>
+                                    </Pressable>
+                                ) : null}
+                            </View>
+                        ) : (
+                            pageRows.map((p) => {
+                                const outOfStock = p.stock <= 0;
+                                const low = !outOfStock && p.stock <= LOW_STOCK;
+                                const isInactive = p.status === 'inactive';
+                                const code = getEffectiveBarcode(p);
+                                return (
+                                    <Pressable
+                                        key={String(p.id)}
+                                        onPress={() => setEditing(p)}
+                                        style={({ pressed }) => [
+                                            s.card,
+                                            s.row,
+                                            isInactive && { opacity: 0.78 },
+                                            pressed && { transform: [{ scale: 0.99 }] },
+                                        ]}
+                                    >
+                                        <View style={s.rowTop}>
+                                            {p.image ? (
+                                                <Image source={{ uri: p.image }} style={s.thumb} />
+                                            ) : (
+                                                <View style={s.thumbPlaceholder}>
+                                                    <Ionicons name="cube-outline" size={20} color={colors.blue} />
+                                                </View>
+                                            )}
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={s.pName} numberOfLines={1}>{p.name}</Text>
+                                                <Text style={s.pSku}>{p.category}</Text>
                                             </View>
-                                        )}
-                                        <View style={{ flex: 1 }}>
-                                            <Text style={s.pName} numberOfLines={1}>{p.name}</Text>
-                                            <Text style={s.pSku}>{p.category}</Text>
+                                            <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                                                {isInactive ? (
+                                                    <View style={[s.badge, { backgroundColor: '#F1F5F9' }]}>
+                                                        <Text style={[s.badgeText, { color: colors.slate }]}>Inactive</Text>
+                                                    </View>
+                                                ) : null}
+                                                {outOfStock ? (
+                                                    <View style={[s.badge, { backgroundColor: '#FDECEC' }]}>
+                                                        <Text style={[s.badgeText, { color: colors.danger }]}>Out of stock</Text>
+                                                    </View>
+                                                ) : low ? (
+                                                    <View style={[s.badge, { backgroundColor: '#FFF4E5' }]}>
+                                                        <Text style={[s.badgeText, { color: colors.orangeDark }]}>Low stock</Text>
+                                                    </View>
+                                                ) : (
+                                                    <View style={[s.badge, { backgroundColor: '#E7F7EE' }]}>
+                                                        <Text style={[s.badgeText, { color: colors.success }]}>In stock</Text>
+                                                    </View>
+                                                )}
+                                            </View>
                                         </View>
-                                        {low ? (
-                                            <View style={[s.badge, { backgroundColor: '#FDECEC' }]}>
-                                                <Text style={[s.badgeText, { color: colors.danger }]}>Low stock</Text>
-                                            </View>
-                                        ) : (
-                                            <View style={[s.badge, { backgroundColor: '#E7F7EE' }]}>
-                                                <Text style={[s.badgeText, { color: colors.success }]}>In stock</Text>
-                                            </View>
-                                        )}
-                                    </View>
 
-                                    {/* Live Code-128B Barcode Strip (matches BillBook) */}
-                                    {code ? (
-                                        <Pressable
-                                            onPress={() => setBarcodeItem(p)}
-                                            style={s.barcodeStrip}
-                                        >
-                                            <BarcodeView
-                                                value={code}
-                                                height={30}
-                                                barWidth={1.25}
-                                                showText={false}
-                                                barColor={colors.navy}
-                                                backgroundColor="#F8FAFC"
-                                                style={{ paddingVertical: 4, paddingHorizontal: 8 }}
-                                            />
-                                            <View style={s.barcodeBadge}>
-                                                <Ionicons name="barcode-outline" size={14} color={colors.orangeDark} />
-                                                <Text style={s.barcodeBadgeText}>Print</Text>
-                                            </View>
-                                        </Pressable>
-                                    ) : null}
-
-                                    <View style={s.rowBottom}>
-                                        <View>
-                                            <Text style={s.metaLabel}>Price</Text>
-                                            <Text style={s.price}>{money(p.price)}</Text>
-                                        </View>
-                                        <View>
-                                            <Text style={s.metaLabel}>Stock</Text>
-                                            <Text style={[s.stock, low && { color: colors.danger }]}>
-                                                {p.stock} {p.unit}
-                                            </Text>
-                                        </View>
-                                        <View style={{ flexDirection: 'row', gap: 8 }}>
+                                        {/* Live Code-128B Barcode Strip (matches BillBook) */}
+                                        {code ? (
                                             <Pressable
-                                                style={[s.actBtn, { backgroundColor: '#EEF3FA' }]}
                                                 onPress={() => setBarcodeItem(p)}
-                                                hitSlop={6}
+                                                style={s.barcodeStrip}
                                             >
-                                                <Ionicons name="barcode-outline" size={17} color={colors.navy} />
+                                                <BarcodeView
+                                                    value={code}
+                                                    height={30}
+                                                    barWidth={1.25}
+                                                    showText={false}
+                                                    barColor={colors.navy}
+                                                    backgroundColor="#F8FAFC"
+                                                    style={{ paddingVertical: 4, paddingHorizontal: 8 }}
+                                                />
+                                                <View style={s.barcodeBadge}>
+                                                    <Ionicons name="barcode-outline" size={14} color={colors.orangeDark} />
+                                                    <Text style={s.barcodeBadgeText}>Print</Text>
+                                                </View>
                                             </Pressable>
-                                            <Pressable style={s.actBtn} onPress={() => confirmDelete(p)} hitSlop={6}>
-                                                <Ionicons name="trash-outline" size={17} color={colors.danger} />
-                                            </Pressable>
+                                        ) : null}
+
+                                        <View style={s.rowBottom}>
+                                            <View>
+                                                <Text style={s.metaLabel}>Price</Text>
+                                                <Text style={s.price}>{money(p.price)}</Text>
+                                            </View>
+                                            <View>
+                                                <Text style={s.metaLabel}>Stock</Text>
+                                                <Text style={[s.stock, (outOfStock || low) && { color: colors.danger }]}>
+                                                    {p.stock} {p.unit}
+                                                </Text>
+                                            </View>
+                                            <View style={{ flexDirection: 'row', gap: 8 }}>
+                                                <Pressable
+                                                    style={[s.actBtn, { backgroundColor: '#EEF3FA' }]}
+                                                    onPress={() => setBarcodeItem(p)}
+                                                    hitSlop={6}
+                                                >
+                                                    <Ionicons name="barcode-outline" size={17} color={colors.navy} />
+                                                </Pressable>
+                                                <Pressable style={s.actBtn} onPress={() => confirmDelete(p)} hitSlop={6}>
+                                                    <Ionicons name="trash-outline" size={17} color={colors.danger} />
+                                                </Pressable>
+                                            </View>
                                         </View>
-                                    </View>
-                                </Pressable>
-                            );
-                        })
-                    )}
+                                    </Pressable>
+                                );
+                            })
+                        )}
+                    </View>
+
+                    <PaginationBar
+                        page={safePage}
+                        totalPages={totalPages}
+                        totalRows={effectiveTotal}
+                        pageSize={PAGE_SIZE}
+                        currentCount={pageRows.length}
+                        onPageChange={goPage}
+                        loading={loading}
+                    />
                 </View>
             </ScrollView>
 
@@ -577,6 +766,7 @@ function ProductEditor({ draft, categories, saving, isGuest, onClose, onSave }) 
         stock: String(draft.stock ?? ''),
         unit: draft.unit || 'pc',
         description: draft.description || '',
+        status: draft.productStatus || draft.status || 'active',
     });
     const [image, setImage] = useState(draft.image || '');
     const [pickedImage, setPickedImage] = useState(null);
@@ -777,13 +967,16 @@ function ProductEditor({ draft, categories, saving, isGuest, onClose, onSave }) 
                                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 2 }}>
                                     {categories.map((c) => {
                                         const active = String(form.categoryId) === String(c.id);
+                                        const catInactive = String(c.status || '').toLowerCase() === 'inactive' || Number(c.isActive) === 0;
                                         return (
                                             <Pressable
                                                 key={String(c.id)}
                                                 onPress={() => setForm((f) => ({ ...f, categoryId: c.id, category: c.name }))}
                                                 style={[s.catChip, active && s.catChipActive]}
                                             >
-                                                <Text style={[s.catChipText, active && s.catChipTextActive]}>{c.name}</Text>
+                                                <Text style={[s.catChipText, active && s.catChipTextActive]}>
+                                                    {c.name}{catInactive ? ' (Inactive)' : ''}
+                                                </Text>
                                             </Pressable>
                                         );
                                     })}
@@ -815,6 +1008,37 @@ function ProductEditor({ draft, categories, saving, isGuest, onClose, onSave }) 
                             <View style={{ flex: 1 }}>
                                 <Field label="Unit" value={form.unit} onChangeText={(t) => set('unit', t)} placeholder="pc / kg / job" />
                             </View>
+                        </View>
+
+                        <View style={{ marginTop: 10 }}>
+                            <Text style={s.fieldLabel}>Status</Text>
+                            <View style={{ flexDirection: 'row', gap: 8 }}>
+                                {['active', 'inactive'].map((st) => {
+                                    const active = (form.status || 'active') === st;
+                                    return (
+                                        <Pressable
+                                            key={st}
+                                            onPress={() => set('status', st)}
+                                            style={[s.chip, active && s.chipActive]}
+                                        >
+                                            <Text style={[s.chipText, active && s.chipTextActive]}>
+                                                {st === 'active' ? 'Active' : 'Inactive'}
+                                            </Text>
+                                        </Pressable>
+                                    );
+                                })}
+                            </View>
+                            {(() => {
+                                const selCat = categories.find((c) => String(c.id) === String(form.categoryId));
+                                const selCatInactive = selCat
+                                    ? (String(selCat.status || '').toLowerCase() === 'inactive' || Number(selCat.isActive) === 0)
+                                    : draft.categoryIsActive === false;
+                                return selCatInactive ? (
+                                    <Text style={{ fontFamily: fonts.medium, fontSize: 11.5, color: colors.orangeDark, marginTop: 6 }}>
+                                        Selected category is inactive — product shows as Inactive in the catalog.
+                                    </Text>
+                                ) : null;
+                            })()}
                         </View>
 
                         <Field label="Description (optional)" value={form.description} onChangeText={(t) => set('description', t)} placeholder="Notes or specification" />
@@ -1120,6 +1344,8 @@ const s = StyleSheet.create({
 
     empty: { alignItems: 'center', paddingVertical: 32 },
     emptyTitle: { fontFamily: fonts.bold, fontSize: 15, color: colors.navy, marginTop: 10 },
+    resetFilterBtn: { marginTop: 12, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 12, borderWidth: 1, borderColor: colors.border },
+    resetFilterText: { fontFamily: fonts.semibold, fontSize: 13, color: colors.navy },
 
     backdrop: { flex: 1, backgroundColor: 'rgba(11,46,89,0.42)', justifyContent: 'flex-end' },
     backdropDismiss: { flex: 1 },

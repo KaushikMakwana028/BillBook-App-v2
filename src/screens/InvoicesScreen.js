@@ -20,8 +20,10 @@ import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 
 import { Header } from '../components/Header';
+import { PaginationBar } from '../components/PaginationBar';
 import { useAuth } from '../context/AuthContext';
 import { salesService } from '../services/salesService';
+import { useDebouncedValue } from '../utils/useDebouncedValue';
 import { dispatchInvoiceWhatsApp } from '../utils/whatsappDispatch';
 import { colors, fonts } from '../theme';
 
@@ -46,13 +48,6 @@ const money = (n) => {
     const grouped = rest ? `${rest.replace(/\B(?=(\d{2})+(?!\d))/g, ',')},${last3}` : last3;
     return `Rs. ${grouped}.${d}`;
 };
-
-function pageList(cur, total) {
-    if (total <= 6) return Array.from({ length: total }, (_, i) => i + 1);
-    if (cur <= 4) return [1, 2, 3, 4, '…', total];
-    if (cur >= total - 3) return [1, '…', total - 3, total - 2, total - 1, total];
-    return [1, '…', cur - 1, cur, cur + 1, '…', total];
-}
 
 function statusStyle(status) {
     switch (status) {
@@ -196,9 +191,11 @@ export default function InvoicesScreen({ navigation, route }) {
     const [totalPagesApi, setTotalPagesApi] = useState(1);
 
     const [query, setQuery] = useState('');
+    const debouncedQuery = useDebouncedValue(query, 300);
     const [from, setFrom] = useState(null);
     const [to, setTo] = useState(null);
     const [applied, setApplied] = useState({ from: null, to: null });
+    const [filterTick, setFilterTick] = useState(0);
     const [page, setPage] = useState(1);
     const [refreshing, setRefreshing] = useState(false);
     const [iosPicker, setIosPicker] = useState(null);
@@ -207,6 +204,7 @@ export default function InvoicesScreen({ navigation, route }) {
     const scrollRef = useRef(null);
     const bodyY = useRef(0);
     const listY = useRef(0);
+    const hasMountedRef = useRef(false);
     const [spin] = useState(() => new Animated.Value(0));
     const [listFade] = useState(() => new Animated.Value(1));
     const [intro] = useState(() => new Animated.Value(0));
@@ -228,12 +226,18 @@ export default function InvoicesScreen({ navigation, route }) {
 
             try {
                 const params = {
-                    search: query.trim(),
+                    search: debouncedQuery.trim(),
                     page: targetPage,
                     limit: PAGE_SIZE,
                 };
-                if (applied.from) params.from_date = applied.from;
-                if (applied.to) params.to_date = applied.to;
+                if (applied.from) {
+                    params.from_date = applied.from;
+                    params.date_from = applied.from;
+                }
+                if (applied.to) {
+                    params.to_date = applied.to;
+                    params.date_to = applied.to;
+                }
 
                 const res = await salesService.getSales(params, { useCache: false });
                 if (res?.status && res?.data) {
@@ -260,19 +264,28 @@ export default function InvoicesScreen({ navigation, route }) {
                 setRefreshing(false);
             }
         },
-        [isGuest, query, page, applied]
+        [isGuest, debouncedQuery, page, applied]
     );
 
     useEffect(() => {
         if (isGuest) return;
         let cancelled = false;
+        Promise.resolve().then(() => {
+            if (!cancelled) setLoading(true);
+        });
         const params = {
-            search: query.trim(),
+            search: debouncedQuery.trim(),
             page,
             limit: PAGE_SIZE,
         };
-        if (applied.from) params.from_date = applied.from;
-        if (applied.to) params.to_date = applied.to;
+        if (applied.from) {
+            params.from_date = applied.from;
+            params.date_from = applied.from;
+        }
+        if (applied.to) {
+            params.to_date = applied.to;
+            params.date_to = applied.to;
+        }
 
         salesService
             .getSales(params, { useCache: false })
@@ -296,21 +309,28 @@ export default function InvoicesScreen({ navigation, route }) {
                     setTotalPagesApi(1);
                 }
             })
-            .catch(() => {})
+            .catch((err) => {
+                if (!cancelled) Alert.alert('Invoices', err?.message || 'Failed to load invoices.');
+            })
             .finally(() => {
-                if (!cancelled) setLoading(false);
+                if (!cancelled) {
+                    hasMountedRef.current = true;
+                    setLoading(false);
+                }
             });
 
         return () => {
             cancelled = true;
         };
-    }, [isGuest, query, page, applied]);
+    }, [isGuest, debouncedQuery, page, applied, filterTick]);
 
     // Refresh when returning to Invoices tab (e.g. after creating or deleting a sale)
     useEffect(() => {
         if (isGuest) return;
         const unsub = navigation.addListener('focus', () => {
-            fetchApiSales(page, false);
+            if (hasMountedRef.current) {
+                fetchApiSales(page, false);
+            }
         });
         return unsub;
     }, [navigation, isGuest, fetchApiSales, page]);
@@ -343,13 +363,14 @@ export default function InvoicesScreen({ navigation, route }) {
             ) {
                 return false;
             }
-            if (applied.from && inv.date < applied.from) return false;
-            if (applied.to && inv.date > applied.to) return false;
+            const invDay = String(inv.date || '').slice(0, 10);
+            if (applied.from && invDay < applied.from) return false;
+            if (applied.to && invDay > applied.to) return false;
             return true;
         });
     }, [invoices, isGuest, query, applied]);
 
-    const totalCount = isGuest ? filteredGuest.length : totalRowsApi || invoices.length;
+    const totalCount = isGuest ? filteredGuest.length : totalRowsApi;
     const totalPages = isGuest ? Math.max(1, Math.ceil(filteredGuest.length / PAGE_SIZE)) : totalPagesApi;
     const safePage = Math.min(page, totalPages);
     const pageRows = isGuest
@@ -357,10 +378,6 @@ export default function InvoicesScreen({ navigation, route }) {
         : invoices;
 
     const revenue = (isGuest ? filteredGuest : invoices).reduce((sum, i) => sum + (i.amount || 0), 0);
-    const startIdx = totalCount ? (safePage - 1) * PAGE_SIZE + 1 : 0;
-    const endIdx = isGuest
-        ? Math.min(safePage * PAGE_SIZE, totalCount)
-        : Math.min((safePage - 1) * PAGE_SIZE + pageRows.length, totalCount);
 
     /* ---------- actions ---------- */
 
@@ -384,6 +401,7 @@ export default function InvoicesScreen({ navigation, route }) {
         }
         setApplied({ from, to });
         setPage(1);
+        setFilterTick((n) => n + 1);
     };
 
     const resetAll = () => {
@@ -398,6 +416,7 @@ export default function InvoicesScreen({ navigation, route }) {
         setTo(null);
         setApplied({ from: null, to: null });
         setPage(1);
+        setFilterTick((n) => n + 1);
     };
 
     const onRefresh = () => {
@@ -472,7 +491,17 @@ export default function InvoicesScreen({ navigation, route }) {
     const openPicker = (which) => {
         const current = which === 'from' ? from : to;
         const base = current ? parseISO(current) : new Date();
-        const commit = (d) => (which === 'from' ? setFrom(isoDate(d)) : setTo(isoDate(d)));
+        const commit = (d) => {
+            const val = isoDate(d);
+            const nextFrom = which === 'from' ? val : from;
+            const nextTo = which === 'to' ? val : to;
+            if (which === 'from') setFrom(val);
+            else setTo(val);
+            if (!(nextFrom && nextTo && nextFrom > nextTo)) {
+                setApplied({ from: nextFrom, to: nextTo });
+                setPage(1);
+            }
+        };
 
         if (Platform.OS === 'android') {
             DateTimePickerAndroid.open({
@@ -490,8 +519,14 @@ export default function InvoicesScreen({ navigation, route }) {
     const confirmIosPicker = () => {
         if (iosPicker && iosPicker.value) {
             const val = isoDate(iosPicker.value);
+            const nextFrom = iosPicker.which === 'from' ? val : from;
+            const nextTo = iosPicker.which === 'to' ? val : to;
             if (iosPicker.which === 'from') setFrom(val);
             else setTo(val);
+            if (!(nextFrom && nextTo && nextFrom > nextTo)) {
+                setApplied({ from: nextFrom, to: nextTo });
+                setPage(1);
+            }
         }
         setIosPicker(null);
     };
@@ -508,7 +543,15 @@ export default function InvoicesScreen({ navigation, route }) {
                     </Text>
                 </View>
                 {value ? (
-                    <Pressable hitSlop={10} onPress={() => setValue(null)}>
+                    <Pressable
+                        hitSlop={10}
+                        onPress={(e) => {
+                            e?.stopPropagation?.();
+                            setValue(null);
+                            setApplied((prev) => ({ ...prev, [which]: null }));
+                            setPage(1);
+                        }}
+                    >
                         <Ionicons name="close-circle" size={18} color={colors.muted} />
                     </Pressable>
                 ) : (
@@ -566,7 +609,13 @@ export default function InvoicesScreen({ navigation, route }) {
                                 returnKeyType="search"
                             />
                             {query ? (
-                                <Pressable hitSlop={10} onPress={() => setQuery('')}>
+                                <Pressable
+                                    hitSlop={10}
+                                    onPress={() => {
+                                        setQuery('');
+                                        setPage(1);
+                                    }}
+                                >
                                     <Ionicons name="close-circle" size={18} color={colors.muted} />
                                 </Pressable>
                             ) : null}
@@ -745,50 +794,15 @@ export default function InvoicesScreen({ navigation, route }) {
                     </Animated.View>
 
                     {/* Pagination */}
-                    {totalCount > 0 && (
-                        <View style={s.pagerWrap}>
-                            <Text style={s.showing}>
-                                Showing{' '}
-                                <Text style={s.showingBold}>
-                                    {startIdx}-{endIdx}
-                                </Text>{' '}
-                                of <Text style={s.showingBold}>{totalCount}</Text>
-                            </Text>
-                            <View style={s.pager}>
-                                <Pressable
-                                    style={[s.pageBtn, safePage === 1 && s.pageBtnDisabled]}
-                                    disabled={safePage === 1}
-                                    onPress={() => goPage(safePage - 1)}
-                                >
-                                    <Ionicons name="chevron-back" size={16} color={colors.slate} />
-                                </Pressable>
-
-                                {pageList(safePage, totalPages).map((p, idx) =>
-                                    p === '…' ? (
-                                        <Text key={`gap-${idx}`} style={s.pageGap}>
-                                            …
-                                        </Text>
-                                    ) : (
-                                        <Pressable
-                                            key={p}
-                                            style={[s.pageBtn, p === safePage && s.pageBtnActive]}
-                                            onPress={() => goPage(p)}
-                                        >
-                                            <Text style={[s.pageText, p === safePage && s.pageTextActive]}>{p}</Text>
-                                        </Pressable>
-                                    )
-                                )}
-
-                                <Pressable
-                                    style={[s.pageBtn, safePage === totalPages && s.pageBtnDisabled]}
-                                    disabled={safePage === totalPages}
-                                    onPress={() => goPage(safePage + 1)}
-                                >
-                                    <Ionicons name="chevron-forward" size={16} color={colors.slate} />
-                                </Pressable>
-                            </View>
-                        </View>
-                    )}
+                    <PaginationBar
+                        page={safePage}
+                        totalPages={totalPages}
+                        totalRows={totalCount}
+                        pageSize={PAGE_SIZE}
+                        currentCount={pageRows.length}
+                        onPageChange={goPage}
+                        loading={loading}
+                    />
                 </Animated.View>
             </ScrollView>
 
@@ -875,6 +889,18 @@ const s = StyleSheet.create({
     dateLabel: { fontFamily: fonts.bold, fontSize: 10, letterSpacing: 0.8, color: colors.muted },
     dateValue: { fontFamily: fonts.semibold, fontSize: 14, color: colors.text, marginTop: 1 },
     datePlaceholder: { color: colors.muted, fontFamily: fonts.medium },
+    statusChipsRow: { gap: 8, marginTop: 10 },
+    statusChip: {
+        paddingHorizontal: 12,
+        paddingVertical: 6,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: colors.border,
+        backgroundColor: '#fff',
+    },
+    statusChipActive: { backgroundColor: colors.navy, borderColor: colors.navy },
+    statusChipText: { fontFamily: fonts.semibold, fontSize: 12, color: colors.navy },
+    statusChipTextActive: { color: '#fff' },
     filterRow: { flexDirection: 'row', gap: 10, marginTop: 10 },
     filterBtn: {
         height: 46,

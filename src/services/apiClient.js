@@ -48,6 +48,40 @@ class ApiClient {
     return url;
   }
 
+  sendFormDataXhr(url, method, body, requestHeaders, timeout) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open(method, url);
+      xhr.timeout = timeout;
+
+      Object.entries(requestHeaders).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && k.toLowerCase() !== 'content-type') {
+          xhr.setRequestHeader(k, String(v));
+        }
+      });
+
+      xhr.onload = () => {
+        resolve({
+          ok: xhr.status >= 200 && xhr.status < 300,
+          status: xhr.status,
+          text: async () => xhr.responseText || '',
+        });
+      };
+
+      xhr.onerror = () => {
+        reject(new Error('Network request failed. Please check your internet connection.'));
+      };
+
+      xhr.ontimeout = () => {
+        const timeoutErr = new Error('Connection timed out. Please check your network connection.');
+        timeoutErr.name = 'AbortError';
+        reject(timeoutErr);
+      };
+
+      xhr.send(body);
+    });
+  }
+
   async request(endpoint, options = {}) {
     const {
       method = 'GET',
@@ -94,7 +128,12 @@ class ApiClient {
       requestHeaders.Authorization = `Bearer ${this.token}`;
     }
 
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const useXhrFormData =
+      typeof XMLHttpRequest !== 'undefined' &&
+      (isFormData || (typeof FormData !== 'undefined' && body instanceof FormData));
+
+    const controller =
+      !useXhrFormData && typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timeoutId = controller ? setTimeout(() => controller.abort(), timeout) : null;
 
     const config = {
@@ -108,7 +147,9 @@ class ApiClient {
     }
 
     try {
-      const response = await fetch(url, config);
+      const response = useXhrFormData
+        ? await this.sendFormDataXhr(url, method, body, requestHeaders, timeout)
+        : await fetch(url, config);
       if (timeoutId) clearTimeout(timeoutId);
 
       const text = await response.text();

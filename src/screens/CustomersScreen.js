@@ -21,9 +21,13 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 
 import { Header } from '../components/Header';
+import { PaginationBar } from '../components/PaginationBar';
 import { useAuth } from '../context/AuthContext';
 import { partyService } from '../services/partyService';
+import { useDebouncedValue } from '../utils/useDebouncedValue';
 import { colors, fonts } from '../theme';
+
+const PAGE_SIZE = 10;
 
 const money = (n) => {
     const num = Number(n) || 0;
@@ -47,7 +51,7 @@ function statusStyle(status) {
 }
 
 const normalizeParty = (p, idx = 0) => {
-    const rawBalance = parseFloat(p.balance ?? p.opening_balance ?? 0) || 0;
+    const rawOutstanding = parseFloat(p.outstanding_amount ?? p.balance ?? p.opening_balance ?? 0) || 0;
     const totalSales = parseFloat(p.total_business ?? p.total_sales ?? 0) || 0;
     const invoices = parseInt(p.invoice_count ?? p.invoices_count ?? p.total_invoices ?? 0, 10) || 0;
     const fullAddress = [p.address, p.city, p.state].filter(Boolean).join(', ');
@@ -55,7 +59,12 @@ const normalizeParty = (p, idx = 0) => {
         p.last_invoice_date ||
         p.last_sale_date ||
         (p.updated_at ? String(p.updated_at).slice(0, 10) : '—');
-    const derivedStatus = p.status || (rawBalance > 0 ? 'Pending' : 'Active');
+    const derivedStatus =
+        rawOutstanding > 0
+            ? 'Pending'
+            : p.status && String(p.status).toLowerCase() === 'inactive'
+            ? 'Inactive'
+            : 'Active';
 
     return {
         id: String(p.id ?? idx),
@@ -69,8 +78,8 @@ const normalizeParty = (p, idx = 0) => {
         totalSales,
         invoices,
         lastInvoice: lastDate || '—',
-        outstanding: Math.abs(rawBalance),
-        rawBalance,
+        outstanding: Math.abs(rawOutstanding),
+        rawBalance: rawOutstanding,
         notes: p.notes || '',
         status: derivedStatus,
         raw: p,
@@ -93,10 +102,17 @@ const EMPTY_PARTY = {
 
 export default function CustomersScreen({ navigation }) {
     const { user } = useAuth();
+    const isGuest = Boolean(user?.isGuest);
+
     const [customers, setCustomers] = useState([]);
     const [totalCount, setTotalCount] = useState(0);
+    const [totalPagesApi, setTotalPagesApi] = useState(1);
+    const [page, setPage] = useState(1);
+
     const [query, setQuery] = useState('');
-    const [loading, setLoading] = useState(!user?.isGuest);
+    const debouncedQuery = useDebouncedValue(query, 300);
+
+    const [loading, setLoading] = useState(!isGuest);
     const [refreshing, setRefreshing] = useState(false);
     const [errorMsg, setErrorMsg] = useState('');
 
@@ -105,6 +121,10 @@ export default function CustomersScreen({ navigation }) {
     const [form, setForm] = useState(EMPTY_PARTY);
     const [saving, setSaving] = useState(false);
 
+    const scrollRef = useRef(null);
+    const bodyY = useRef(0);
+    const listY = useRef(0);
+    const hasMountedRef = useRef(false);
     const intro = useRef(new Animated.Value(0)).current;
 
     useEffect(() => {
@@ -118,34 +138,40 @@ export default function CustomersScreen({ navigation }) {
     }, [intro]);
 
     const fetchCustomers = useCallback(
-        async (searchTerm = '', bypassCache = false) => {
-            if (user?.isGuest) {
+        async (targetPage = page, searchTerm = debouncedQuery, bypassCache = false) => {
+            if (isGuest) {
                 setLoading(false);
                 setRefreshing(false);
                 return;
             }
 
             try {
-                const res = await partyService.getParties(
-                    {
-                        search: searchTerm.trim(),
-                        type: 'all',
-                        page: 1,
-                        limit: 100,
-                    },
-                    { useCache: !bypassCache }
-                );
+                const params = {
+                    search: searchTerm.trim(),
+                    type: 'all',
+                    page: targetPage,
+                    limit: PAGE_SIZE,
+                };
+
+                const res = await partyService.getParties(params, { useCache: !bypassCache });
 
                 if (res?.status && res?.data) {
                     const rawList = Array.isArray(res.data) ? res.data : res.data.parties || [];
                     const normalized = rawList.map(normalizeParty);
                     setCustomers(normalized);
-                    const total = res.data.total_rows !== undefined ? res.data.total_rows : normalized.length;
+                    const total =
+                        res.data.total_rows !== undefined ? Number(res.data.total_rows) : normalized.length;
+                    const tPages =
+                        res.data.total_pages !== undefined
+                            ? Number(res.data.total_pages)
+                            : Math.max(1, Math.ceil(total / PAGE_SIZE));
                     setTotalCount(total);
+                    setTotalPagesApi(Math.max(1, tPages));
                     setErrorMsg('');
                 } else {
                     setCustomers([]);
                     setTotalCount(0);
+                    setTotalPagesApi(1);
                     if (res?.message) setErrorMsg(res.message);
                 }
             } catch (err) {
@@ -153,47 +179,78 @@ export default function CustomersScreen({ navigation }) {
                     err.response?.data?.message || err.message || 'Error loading customers.'
                 );
             } finally {
+                hasMountedRef.current = true;
                 setLoading(false);
                 setRefreshing(false);
             }
         },
-        [user?.isGuest]
+        [isGuest, page, debouncedQuery]
     );
 
     useEffect(() => {
-        const timer = setTimeout(() => {
-            fetchCustomers(query, false);
-        }, query ? 250 : 0);
-        return () => clearTimeout(timer);
-    }, [query, fetchCustomers]);
+        if (isGuest) return;
+        let cancelled = false;
+        Promise.resolve().then(() => {
+            if (!cancelled) {
+                setLoading(true);
+                fetchCustomers(page, debouncedQuery, true);
+            }
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [isGuest, page, debouncedQuery, fetchCustomers]);
 
     useEffect(() => {
         const unsub = navigation?.addListener?.('focus', () => {
-            if (!user?.isGuest) {
-                fetchCustomers(query, true);
+            if (!isGuest && hasMountedRef.current) {
+                fetchCustomers(page, debouncedQuery, true);
             }
         });
         return unsub;
-    }, [navigation, user?.isGuest, query, fetchCustomers]);
+    }, [navigation, isGuest, page, debouncedQuery, fetchCustomers]);
 
-    const filtered = useMemo(() => {
+    const filteredGuest = useMemo(() => {
+        if (!isGuest) return customers;
         const q = query.trim().toLowerCase();
-        if (!q) return customers;
-        return customers.filter(
-            (c) =>
+        return customers.filter((c) => {
+            if (!q) return true;
+            return (
                 c.name.toLowerCase().includes(q) ||
                 c.phone.includes(q) ||
                 (c.email || '').toLowerCase().includes(q) ||
                 (c.company || '').toLowerCase().includes(q)
-        );
-    }, [customers, query]);
+            );
+        });
+    }, [customers, isGuest, query]);
 
-    const totalOutstanding = filtered.reduce((s, c) => s + (c.outstanding || 0), 0);
-    const totalSales = filtered.reduce((s, c) => s + (c.totalSales || 0), 0);
+    const effectiveTotal = isGuest ? filteredGuest.length : totalCount;
+    const totalPages = isGuest ? Math.max(1, Math.ceil(filteredGuest.length / PAGE_SIZE)) : totalPagesApi;
+    const safePage = Math.min(page, totalPages);
+    const pageRows = isGuest
+        ? filteredGuest.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
+        : customers;
+
+    const totalOutstanding = pageRows.reduce((s, c) => s + (c.outstanding || 0), 0);
+    const totalSales = pageRows.reduce((s, c) => s + (c.totalSales || 0), 0);
+
+    const goPage = (nextPage) => {
+        if (nextPage < 1 || nextPage > totalPages || nextPage === safePage) return;
+        setPage(nextPage);
+        scrollRef.current?.scrollTo({
+            y: Math.max(0, bodyY.current + listY.current - 12),
+            animated: true,
+        });
+    };
+
+    const resetFilters = () => {
+        setQuery('');
+        setPage(1);
+    };
 
     const onRefresh = () => {
-        if (!user?.isGuest) setRefreshing(true);
-        fetchCustomers(query, true);
+        if (!isGuest) setRefreshing(true);
+        fetchCustomers(page, debouncedQuery, true);
     };
 
     const openAddModal = () => {
@@ -244,7 +301,8 @@ export default function CustomersScreen({ navigation }) {
             const res = await partyService.addParty(payload);
             if (res?.status) {
                 setAddVisible(false);
-                await fetchCustomers(query, true);
+                setPage(1);
+                await fetchCustomers(1, debouncedQuery, true);
                 Alert.alert('Customer added', `${payload.name} has been added.`);
             } else {
                 Alert.alert('Failed', res?.message || 'Could not add customer.');
@@ -279,16 +337,16 @@ export default function CustomersScreen({ navigation }) {
         Share.share({ message: `${c.name}\n${c.phone}\n${c.email || ''}\nSales: ${money(c.totalSales)}` });
 
     const exportList = () => {
-        if (filtered.length === 0) {
+        if (pageRows.length === 0) {
             Alert.alert('Nothing to export', 'No customers match your current filter.');
             return;
         }
-        const summary = filtered
+        const summary = pageRows
             .slice(0, 30)
             .map((c, idx) => `${idx + 1}. ${c.name} (${c.phone || '—'}) - Sales: ${money(c.totalSales)}`)
             .join('\n');
         Share.share({
-            message: `Customers (${filtered.length})\nTotal Sales: ${money(totalSales)}\nOutstanding: ${money(totalOutstanding)}\n\n${summary}`,
+            message: `Customers (${effectiveTotal})\nPage Sales: ${money(totalSales)}\nPage Outstanding: ${money(totalOutstanding)}\n\n${summary}`,
         });
     };
 
@@ -300,6 +358,7 @@ export default function CustomersScreen({ navigation }) {
     return (
         <View style={s.screen}>
             <ScrollView
+                ref={scrollRef}
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
                 contentContainerStyle={{ paddingBottom: 140 }}
@@ -314,21 +373,35 @@ export default function CustomersScreen({ navigation }) {
                     // actions={[{ icon: 'person-add-outline', onPress: openAddModal }]}
                 />
 
-                <Animated.View style={[s.body, introStyle]}>
-                    {/* Search */}
+                <Animated.View
+                    style={[s.body, introStyle]}
+                    onLayout={(e) => {
+                        bodyY.current = e.nativeEvent.layout.y;
+                    }}
+                >
+                    {/* Search & Filters */}
                     <View style={s.card}>
                         <View style={s.searchBox}>
                             <Ionicons name="search-outline" size={18} color={colors.muted} />
                             <TextInput
                                 value={query}
-                                onChangeText={setQuery}
+                                onChangeText={(t) => {
+                                    setQuery(t);
+                                    setPage(1);
+                                }}
                                 placeholder="Search customer name, phone, email..."
                                 placeholderTextColor={colors.muted}
                                 style={s.searchInput}
                                 returnKeyType="search"
                             />
                             {query ? (
-                                <Pressable hitSlop={10} onPress={() => setQuery('')}>
+                                <Pressable
+                                    hitSlop={10}
+                                    onPress={() => {
+                                        setQuery('');
+                                        setPage(1);
+                                    }}
+                                >
                                     <Ionicons name="close-circle" size={18} color={colors.muted} />
                                 </Pressable>
                             ) : null}
@@ -339,7 +412,7 @@ export default function CustomersScreen({ navigation }) {
                         <View style={s.errorBox}>
                             <Ionicons name="alert-circle-outline" size={16} color={colors.danger} />
                             <Text style={s.errorText} numberOfLines={2}>{errorMsg}</Text>
-                            <Pressable onPress={() => fetchCustomers(query, true)} hitSlop={8}>
+                            <Pressable onPress={() => fetchCustomers(page, debouncedQuery, true)} hitSlop={8}>
                                 <Text style={s.retryText}>Retry</Text>
                             </Pressable>
                         </View>
@@ -349,7 +422,7 @@ export default function CustomersScreen({ navigation }) {
                     <View style={s.statRow}>
                         <View style={[s.card, s.statCard]}>
                             <Text style={s.statLabel}>Total Customers</Text>
-                            <Text style={s.statValue}>{filtered.length}</Text>
+                            <Text style={s.statValue}>{effectiveTotal}</Text>
                         </View>
                         {/* <View style={[s.card, s.statCard]}>
                             <Text style={s.statLabel}>Outstanding</Text>
@@ -381,87 +454,110 @@ export default function CustomersScreen({ navigation }) {
                         </Pressable>
                     </View> */}
 
-                    {loading && customers.length === 0 ? (
-                        <View style={[s.card, s.empty]}>
-                            <ActivityIndicator size="large" color={colors.orange} />
-                            <Text style={[s.emptySub, { marginTop: 12 }]}>Loading customers...</Text>
-                        </View>
-                    ) : filtered.length === 0 ? (
-                        <View style={[s.card, s.empty]}>
-                            <View style={s.emptyIcon}>
-                                <Ionicons name="people-outline" size={30} color={colors.slate} />
+                    <View
+                        onLayout={(e) => {
+                            listY.current = e.nativeEvent.layout.y;
+                        }}
+                    >
+                        {loading && pageRows.length === 0 ? (
+                            <View style={[s.card, s.empty]}>
+                                <ActivityIndicator size="large" color={colors.orange} />
+                                <Text style={[s.emptySub, { marginTop: 12 }]}>Loading customers...</Text>
                             </View>
-                            <Text style={s.emptyTitle}>No customers found</Text>
-                            <Text style={s.emptySub}>
-                                {query ? 'Try a different search.' : 'Tap + above to add your first customer.'}
-                            </Text>
-                        </View>
-                    ) : (
-                        filtered.map((c) => {
-                            const st = statusStyle(c.status);
-                            return (
-                                <Pressable
-                                    key={c.id}
-                                    onPress={() => openCustomer(c)}
-                                    style={({ pressed }) => [s.card, s.row, pressed && { transform: [{ scale: 0.99 }] }]}
-                                >
-                                    <View style={s.rowTop}>
-                                        <View style={s.avatar}>
-                                            <Text style={s.avatarText}>{c.name.slice(0, 1).toUpperCase()}</Text>
+                        ) : pageRows.length === 0 ? (
+                            <View style={[s.card, s.empty]}>
+                                <View style={s.emptyIcon}>
+                                    <Ionicons name="people-outline" size={30} color={colors.slate} />
+                                </View>
+                                <Text style={s.emptyTitle}>No customers found</Text>
+                                <Text style={s.emptySub}>
+                                    {query
+                                        ? 'Try clearing your search.'
+                                        : 'Tap + above to add your first customer.'}
+                                </Text>
+                                {query ? (
+                                    <Pressable onPress={resetFilters} style={s.resetFilterBtn}>
+                                        <Text style={s.resetFilterText}>Clear filters</Text>
+                                    </Pressable>
+                                ) : null}
+                            </View>
+                        ) : (
+                            pageRows.map((c) => {
+                                const st = statusStyle(c.status);
+                                return (
+                                    <Pressable
+                                        key={c.id}
+                                        onPress={() => openCustomer(c)}
+                                        style={({ pressed }) => [s.card, s.row, pressed && { transform: [{ scale: 0.99 }] }]}
+                                    >
+                                        <View style={s.rowTop}>
+                                            <View style={s.avatar}>
+                                                <Text style={s.avatarText}>{c.name.slice(0, 1).toUpperCase()}</Text>
+                                            </View>
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={s.cust} numberOfLines={1}>{c.name}</Text>
+                                                <Text style={s.phone} numberOfLines={1}>
+                                                    {c.phone || '—'}{c.email ? ` · ${c.email}` : ''}
+                                                </Text>
+                                            </View>
+                                            {/* <View style={[s.badge, { backgroundColor: st.bg }]}>
+                                                <View style={[s.badgeDot, { backgroundColor: st.fg }]} />
+                                                <Text style={[s.badgeText, { color: st.fg }]}>{c.status}</Text>
+                                            </View> */}
                                         </View>
-                                        <View style={{ flex: 1 }}>
-                                            <Text style={s.cust} numberOfLines={1}>{c.name}</Text>
-                                            <Text style={s.phone} numberOfLines={1}>
-                                                {c.phone || '—'}{c.email ? ` · ${c.email}` : ''}
-                                            </Text>
-                                        </View>
-                                        {/* <View style={[s.badge, { backgroundColor: st.bg }]}>
-                                            <View style={[s.badgeDot, { backgroundColor: st.fg }]} />
-                                            <Text style={[s.badgeText, { color: st.fg }]}>{c.status}</Text>
-                                        </View> */}
-                                    </View>
 
-                                    <View style={s.rowMid}>
-                                        <View style={{ flex: 1 }}>
-                                            <Text style={s.metaLabel}>Total sales</Text>
-                                            <Text style={s.amount}>{money(c.totalSales)}</Text>
+                                        <View style={s.rowMid}>
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={s.metaLabel}>Total sales</Text>
+                                                <Text style={s.amount}>{money(c.totalSales)}</Text>
+                                            </View>
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={s.metaLabel}>Invoices</Text>
+                                                <Text style={s.metaValue}>{c.invoices}</Text>
+                                            </View>
+                                            {/* <View style={{ flex: 1 }}>
+                                                <Text style={s.metaLabel}>Outstanding</Text>
+                                                <Text style={[s.metaValue, c.outstanding > 0 && { color: colors.danger }]}>
+                                                    {money(c.outstanding)}
+                                                </Text>
+                                            </View> */}
                                         </View>
-                                        <View style={{ flex: 1 }}>
-                                            <Text style={s.metaLabel}>Invoices</Text>
-                                            <Text style={s.metaValue}>{c.invoices}</Text>
-                                        </View>
-                                        {/* <View style={{ flex: 1 }}>
-                                            <Text style={s.metaLabel}>Outstanding</Text>
-                                            <Text style={[s.metaValue, c.outstanding > 0 && { color: colors.danger }]}>
-                                                {money(c.outstanding)}
-                                            </Text>
-                                        </View> */}
-                                    </View>
 
-                                    {/* <View style={s.rowBottom}>
-                                        <View style={s.itemsChip}>
-                                            <Ionicons name="calendar-outline" size={14} color={colors.slate} />
-                                            <Text style={s.itemsText}>Last: {c.lastInvoice}</Text>
-                                        </View>
-                                        <View style={s.actions}>
-                                            <Pressable style={s.actBtn} onPress={() => openCustomer(c)} hitSlop={4}>
-                                                <Ionicons name="eye-outline" size={17} color={colors.navy} />
-                                            </Pressable>
-                                            <Pressable style={[s.actBtn, { backgroundColor: '#E8EEF7' }]} onPress={() => call(c)} hitSlop={4}>
-                                                <Ionicons name="call-outline" size={17} color={colors.blue} />
-                                            </Pressable>
-                                            <Pressable style={[s.actBtn, { backgroundColor: '#E7F7EE' }]} onPress={() => wa(c)} hitSlop={4}>
-                                                <Ionicons name="logo-whatsapp" size={17} color={colors.success} />
-                                            </Pressable>
-                                            <Pressable style={[s.actBtn, { backgroundColor: '#E7F7EE' }]} onPress={() => share(c)} hitSlop={4}>
-                                                <Ionicons name="share-social-outline" size={17} color={colors.success} />
-                                            </Pressable>
-                                        </View>
-                                    </View> */}
-                                </Pressable>
-                            );
-                        })
-                    )}
+                                        {/* <View style={s.rowBottom}>
+                                            <View style={s.itemsChip}>
+                                                <Ionicons name="calendar-outline" size={14} color={colors.slate} />
+                                                <Text style={s.itemsText}>Last: {c.lastInvoice}</Text>
+                                            </View>
+                                            <View style={s.actions}>
+                                                <Pressable style={s.actBtn} onPress={() => openCustomer(c)} hitSlop={4}>
+                                                    <Ionicons name="eye-outline" size={17} color={colors.navy} />
+                                                </Pressable>
+                                                <Pressable style={[s.actBtn, { backgroundColor: '#E8EEF7' }]} onPress={() => call(c)} hitSlop={4}>
+                                                    <Ionicons name="call-outline" size={17} color={colors.blue} />
+                                                </Pressable>
+                                                <Pressable style={[s.actBtn, { backgroundColor: '#E7F7EE' }]} onPress={() => wa(c)} hitSlop={4}>
+                                                    <Ionicons name="logo-whatsapp" size={17} color={colors.success} />
+                                                </Pressable>
+                                                <Pressable style={[s.actBtn, { backgroundColor: '#E7F7EE' }]} onPress={() => share(c)} hitSlop={4}>
+                                                    <Ionicons name="share-social-outline" size={17} color={colors.success} />
+                                                </Pressable>
+                                            </View>
+                                        </View> */}
+                                    </Pressable>
+                                );
+                            })
+                        )}
+                    </View>
+
+                    <PaginationBar
+                        page={safePage}
+                        totalPages={totalPages}
+                        totalRows={effectiveTotal}
+                        pageSize={PAGE_SIZE}
+                        currentCount={pageRows.length}
+                        onPageChange={goPage}
+                        loading={loading}
+                    />
                 </Animated.View>
             </ScrollView>
 
@@ -670,6 +766,15 @@ const s = StyleSheet.create({
     emptyIcon: { width: 64, height: 64, borderRadius: 32, backgroundColor: '#EEF2F8', alignItems: 'center', justifyContent: 'center' },
     emptyTitle: { fontFamily: fonts.bold, fontSize: 16, color: colors.navy, marginTop: 12 },
     emptySub: { fontFamily: fonts.medium, fontSize: 13, color: colors.muted, marginTop: 4 },
+    resetFilterBtn: { marginTop: 14, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 12, borderWidth: 1, borderColor: colors.border },
+    resetFilterText: { fontFamily: fonts.semibold, fontSize: 13, color: colors.navy },
+
+    filterChipsRow: { gap: 8, marginTop: 10 },
+    filterChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: '#fff' },
+    filterChipActive: { backgroundColor: colors.navy, borderColor: colors.navy },
+    filterChipOrangeActive: { backgroundColor: colors.orange, borderColor: colors.orange },
+    filterChipText: { fontFamily: fonts.semibold, fontSize: 12, color: colors.navy },
+    filterChipTextActive: { color: '#fff' },
 
     backdrop: { flex: 1, backgroundColor: 'rgba(11,46,89,0.35)', justifyContent: 'flex-end' },
     sheet: { backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 16, paddingBottom: 30 },

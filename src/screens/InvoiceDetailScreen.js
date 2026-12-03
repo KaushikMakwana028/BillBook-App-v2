@@ -112,18 +112,30 @@ export default function InvoiceDetailScreen({ navigation, route }) {
                       })
                     : initialInv?.items || [];
 
-                setInv({
-                    ...initialInv,
-                    ...sData,
-                    id: sData.id || initialInv.id,
-                    no: String(sData.invoice_number || initialInv.no || sData.id),
-                    date: sData.sale_date || initialInv.date || '',
-                    customer: sData.customer_name || initialInv.customer || 'Walk-in Customer',
-                    phone: sData.customer_phone || initialInv.phone || '',
-                    status: statusLabel,
-                    items: normalizedItems,
-                    amount: parseFloat(sData.grand_total ?? sData.total_amount ?? initialInv.amount ?? 0) || 0,
-                });
+                    setInv({
+                        ...initialInv,
+                        ...sData,
+                        id: sData.id || initialInv.id,
+                        no: String(sData.invoice_number || initialInv.no || sData.id),
+                        date: sData.sale_date || initialInv.date || '',
+                        customer: sData.customer_name || initialInv.customer || 'Walk-in Customer',
+                        phone: sData.customer_phone || initialInv.phone || '',
+                        status: statusLabel,
+                        items: normalizedItems,
+                        amount: parseFloat(sData.grand_total ?? sData.total_amount ?? initialInv.amount ?? 0) || 0,
+                    });
+
+                    if (sData.invoice_settings || sData.signature_url !== undefined) {
+                        const srv = sData.invoice_settings || {};
+                        const tid = Number(srv.template_id);
+                        setPrefs((prev) => ({
+                            ...prev,
+                            ...(Number.isFinite(tid) && tid >= 1 && tid <= 6 ? { templateId: tid } : {}),
+                            ...(srv.primary_color ? { primaryColor: srv.primary_color } : {}),
+                            ...(srv.accent_color ? { accentColor: srv.accent_color } : {}),
+                            ...(sData.signature_url ? { signatureUrl: sData.signature_url } : {}),
+                        }));
+                    }
             })
             .catch(() => {});
         return () => {
@@ -254,14 +266,14 @@ export default function InvoiceDetailScreen({ navigation, route }) {
                 />
 
                 <View style={s.body}>
-                    {/* Quick Live Preview & Customize Banner */}
+                    {/* Quick Generated Output Preview Banner */}
                     <Pressable style={s.previewBanner} onPress={() => setPreviewVisible(true)}>
                         <View style={s.previewBannerIcon}>
-                            <Ionicons name="color-palette-outline" size={18} color={colors.orangeDark} />
+                            <Ionicons name="document-text-outline" size={18} color={colors.orangeDark} />
                         </View>
                         <View style={{ flex: 1 }}>
-                            <Text style={s.previewBannerTitle}>Preview & Customize Invoice Template</Text>
-                            <Text style={s.previewBannerSub}>Switch layout, brand colors & receipt options</Text>
+                            <Text style={s.previewBannerTitle}>Preview Generated Invoice</Text>
+                            <Text style={s.previewBannerSub}>View formatted invoice output</Text>
                         </View>
                         <Ionicons name="chevron-forward" size={18} color={colors.navy} />
                     </Pressable>
@@ -429,7 +441,9 @@ export default function InvoiceDetailScreen({ navigation, route }) {
                 initialPrefs={prefs}
                 businessInfo={user}
                 isGuest={isGuest}
-                startCustomizing={true}
+                startCustomizing={false}
+                allowCustomize={false}
+                pdfUrl={inv.invoice_pdf_url || inv.print_invoice_url || ''}
                 onSaved={(updated) => setPrefs(updated)}
             />
         </View>

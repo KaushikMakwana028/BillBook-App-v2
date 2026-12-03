@@ -21,13 +21,18 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Header } from '../components/Header';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
+import { PaginationBar } from '../components/PaginationBar';
 import { useAuth } from '../context/AuthContext';
+import { categoryService } from '../services/categoryService';
 import { productService } from '../services/productService';
 import { partyService } from '../services/partyService';
 import { salesService } from '../services/salesService';
 import { resolveProductImageUrl } from '../utils/imageUrl';
+import { useDebouncedValue } from '../utils/useDebouncedValue';
 import { dispatchInvoiceWhatsApp } from '../utils/whatsappDispatch';
 import { colors, fonts } from '../theme';
+
+const PICKER_PAGE_SIZE = 15;
 
 const money = (n) => {
     const [i, d] = Number(n || 0).toFixed(2).split('.');
@@ -88,7 +93,17 @@ export default function CreateSaleScreen({ navigation, route }) {
     const isGuest = Boolean(user?.isGuest);
 
     const [customers, setCustomers] = useState(isGuest ? SEED_CUSTOMERS : []);
+    const [customersTotal, setCustomersTotal] = useState(isGuest ? SEED_CUSTOMERS.length : 0);
+    const [customersTotalPages, setCustomersTotalPages] = useState(1);
+    const [customerPage, setCustomerPage] = useState(1);
+    const [loadingCustomers, setLoadingCustomers] = useState(!isGuest);
+
     const [products, setProducts] = useState(isGuest ? SEED_PRODUCTS.map(normalizeProduct) : []);
+    const [productsTotal, setProductsTotal] = useState(isGuest ? SEED_PRODUCTS.length : 0);
+    const [productsTotalPages, setProductsTotalPages] = useState(1);
+    const [productPage, setProductPage] = useState(1);
+    const [categories, setCategories] = useState([]);
+    const [pickerCategoryId, setPickerCategoryId] = useState('');
     const [loadingCatalog, setLoadingCatalog] = useState(!isGuest);
 
     const [customer, setCustomer] = useState(preCustomer ? normalizeCustomer(preCustomer) : null);
@@ -105,13 +120,15 @@ export default function CreateSaleScreen({ navigation, route }) {
 
     const [lines, setLines] = useState([]); // { product, qty }
     const [query, setQuery] = useState('');
+    const debouncedQuery = useDebouncedValue(query, 300);
     const [quickCode, setQuickCode] = useState('');
     const [showCustomerPicker, setShowCustomerPicker] = useState(false);
     const [customerSearch, setCustomerSearch] = useState('');
+    const debouncedCustomerSearch = useDebouncedValue(customerSearch, 300);
     const [showProductPicker, setShowProductPicker] = useState(false);
     const [discount, setDiscount] = useState('');
     const [notes, setNotes] = useState('');
-    const [paymentStatus, setPaymentStatus] = useState('paid');
+    const paymentStatus = 'paid';
     const [busy, setBusy] = useState(false);
 
     const [scannerVisible, setScannerVisible] = useState(false);
@@ -159,47 +176,146 @@ export default function CreateSaleScreen({ navigation, route }) {
         };
     }, []);
 
+    // Load categories once for Product Picker category filter chips
     useEffect(() => {
         if (isGuest) return;
         let cancelled = false;
-        Promise.all([
-            productService.getProducts({ page: 1, limit: 200 }, { useCache: false }),
-            partyService.getParties({ limit: 100 }),
-        ])
-            .then(([prodRes, partyRes]) => {
+        categoryService
+            .getCategories({ status: 'active' })
+            .then((catRes) => {
+                if (!cancelled && catRes?.status && catRes?.data) {
+                    const catList = Array.isArray(catRes.data) ? catRes.data : catRes.data.categories || [];
+                    setCategories(catList);
+                }
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+        };
+    }, [isGuest]);
+
+    // API-driven paginated + filtered + searched Product Picker
+    useEffect(() => {
+        if (isGuest) return;
+        let cancelled = false;
+        Promise.resolve().then(() => {
+            if (!cancelled) setLoadingCatalog(true);
+        });
+
+        const params = {
+            page: productPage,
+            limit: PICKER_PAGE_SIZE,
+            status_filter: 'active',
+        };
+        if (debouncedQuery.trim()) params.search = debouncedQuery.trim();
+        if (pickerCategoryId) params.category_id = pickerCategoryId;
+
+        productService
+            .getProducts(params, { useCache: false })
+            .then((prodRes) => {
                 if (cancelled) return;
                 if (prodRes?.status && prodRes?.data) {
                     const list = Array.isArray(prodRes.data) ? prodRes.data : prodRes.data.products || [];
-                    setProducts(list.map(normalizeProduct));
-                }
-                if (partyRes?.status && partyRes?.data) {
-                    const list = Array.isArray(partyRes.data)
-                        ? partyRes.data
-                        : partyRes.data.parties || partyRes.data.customers || [];
-                    setCustomers(list.map(normalizeCustomer));
+                    const normalized = list.map(normalizeProduct);
+                    setProducts(normalized);
+                    const total =
+                        prodRes.data.total_rows !== undefined ? Number(prodRes.data.total_rows) : normalized.length;
+                    const tPages =
+                        prodRes.data.total_pages !== undefined
+                            ? Number(prodRes.data.total_pages)
+                            : Math.max(1, Math.ceil(total / PICKER_PAGE_SIZE));
+                    setProductsTotal(total);
+                    setProductsTotalPages(Math.max(1, tPages));
+                } else {
+                    setProducts([]);
+                    setProductsTotal(0);
+                    setProductsTotalPages(1);
                 }
             })
             .catch(() => {})
             .finally(() => {
                 if (!cancelled) setLoadingCatalog(false);
             });
+
         return () => {
             cancelled = true;
         };
-    }, [isGuest]);
+    }, [isGuest, productPage, debouncedQuery, pickerCategoryId]);
 
-    const filteredProducts = useMemo(() => {
+    // API-driven paginated + searched Customer Picker
+    useEffect(() => {
+        if (isGuest) return;
+        let cancelled = false;
+        Promise.resolve().then(() => {
+            if (!cancelled) setLoadingCustomers(true);
+        });
+
+        const params = {
+            page: customerPage,
+            limit: PICKER_PAGE_SIZE,
+            type: 'all',
+        };
+        if (debouncedCustomerSearch.trim()) params.search = debouncedCustomerSearch.trim();
+
+        partyService
+            .getParties(params, { useCache: false })
+            .then((partyRes) => {
+                if (cancelled) return;
+                if (partyRes?.status && partyRes?.data) {
+                    const list = Array.isArray(partyRes.data)
+                        ? partyRes.data
+                        : partyRes.data.parties || partyRes.data.customers || [];
+                    const normalized = list.map(normalizeCustomer);
+                    setCustomers(normalized);
+                    const total =
+                        partyRes.data.total_rows !== undefined ? Number(partyRes.data.total_rows) : normalized.length;
+                    const tPages =
+                        partyRes.data.total_pages !== undefined
+                            ? Number(partyRes.data.total_pages)
+                            : Math.max(1, Math.ceil(total / PICKER_PAGE_SIZE));
+                    setCustomersTotal(total);
+                    setCustomersTotalPages(Math.max(1, tPages));
+                } else {
+                    setCustomers([]);
+                    setCustomersTotal(0);
+                    setCustomersTotalPages(1);
+                }
+            })
+            .catch(() => {})
+            .finally(() => {
+                if (!cancelled) setLoadingCustomers(false);
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [isGuest, customerPage, debouncedCustomerSearch]);
+
+    const filteredGuestProducts = useMemo(() => {
+        if (!isGuest) return products;
         const q = query.trim().toLowerCase();
-        if (!q) return products;
-        return products.filter(
-            (p) =>
+        return products.filter((p) => {
+            if (pickerCategoryId && String(p.categoryId) !== String(pickerCategoryId)) return false;
+            if (!q) return true;
+            return (
                 p.name.toLowerCase().includes(q) ||
                 p.barcode.toLowerCase().includes(q) ||
                 p.category.toLowerCase().includes(q)
-        );
-    }, [products, query]);
+            );
+        });
+    }, [products, isGuest, query, pickerCategoryId]);
 
-    const filteredCustomers = useMemo(() => {
+    const pickerProductsTotal = isGuest ? filteredGuestProducts.length : productsTotal;
+    const pickerProductsPages = isGuest
+        ? Math.max(1, Math.ceil(filteredGuestProducts.length / PICKER_PAGE_SIZE))
+        : productsTotalPages;
+    const safeProductPage = Math.min(productPage, pickerProductsPages);
+    const pickerProductRows = isGuest
+        ? filteredGuestProducts.slice((safeProductPage - 1) * PICKER_PAGE_SIZE, safeProductPage * PICKER_PAGE_SIZE)
+        : products;
+
+    const filteredGuestCustomers = useMemo(() => {
+        if (!isGuest) return customers;
         const q = customerSearch.trim().toLowerCase();
         if (!q) return customers;
         return customers.filter(
@@ -207,7 +323,16 @@ export default function CreateSaleScreen({ navigation, route }) {
                 c.name.toLowerCase().includes(q) ||
                 c.phone.includes(q)
         );
-    }, [customers, customerSearch]);
+    }, [customers, isGuest, customerSearch]);
+
+    const pickerCustomersTotal = isGuest ? filteredGuestCustomers.length : customersTotal;
+    const pickerCustomersPages = isGuest
+        ? Math.max(1, Math.ceil(filteredGuestCustomers.length / PICKER_PAGE_SIZE))
+        : customersTotalPages;
+    const safeCustomerPage = Math.min(customerPage, pickerCustomersPages);
+    const pickerCustomerRows = isGuest
+        ? filteredGuestCustomers.slice((safeCustomerPage - 1) * PICKER_PAGE_SIZE, safeCustomerPage * PICKER_PAGE_SIZE)
+        : customers;
 
     const handlePhoneChange = async (val) => {
         const clean = val.replace(/\D/g, '').slice(0, 10);
@@ -519,7 +644,14 @@ export default function CreateSaleScreen({ navigation, route }) {
                         <View style={s.card}>
                             <View style={s.itemsHead}>
                                 <Text style={[s.sectionTitle, { marginBottom: 0, flex: 1 }]}>Customer</Text>
-                                <Pressable style={s.linkBtn} onPress={() => setShowCustomerPicker(true)}>
+                                <Pressable
+                                    style={s.linkBtn}
+                                    onPress={() => {
+                                        setCustomerSearch('');
+                                        setCustomerPage(1);
+                                        setShowCustomerPicker(true);
+                                    }}
+                                >
                                     <Text style={s.linkText}>Pick Customer</Text>
                                 </Pressable>
                             </View>
@@ -555,6 +687,8 @@ export default function CreateSaleScreen({ navigation, route }) {
                                 onPress={() => {
                                     Keyboard.dismiss();
                                     setQuery('');
+                                    setPickerCategoryId('');
+                                    setProductPage(1);
                                     setShowProductPicker(true);
                                 }}
                             >
@@ -564,7 +698,9 @@ export default function CreateSaleScreen({ navigation, route }) {
                                 <View style={{ flex: 1 }}>
                                     <Text style={s.dropdownTitle}>Tap to select product from catalog</Text>
                                     <Text style={s.dropdownSub}>
-                                        {loadingCatalog ? 'Loading catalog...' : `${products.length} products available`}
+                                        {loadingCatalog && pickerProductsTotal === 0
+                                            ? 'Loading catalog...'
+                                            : `${pickerProductsTotal} products available`}
                                     </Text>
                                 </View>
                                 <Ionicons name="chevron-down" size={18} color={colors.navy} />
@@ -631,31 +767,8 @@ export default function CreateSaleScreen({ navigation, route }) {
                                 </View>
                             )}
 
-                            {/* Discount, Status & Summary inside Cart */}
+                            {/* Discount, Note & Summary inside Cart */}
                             <View style={s.cartDivider} />
-
-                            <View style={s.inlinePayRow}>
-                                <Text style={s.inlineLabel}>Payment Status</Text>
-                                <View style={s.statusChips}>
-                                    {[
-                                        { key: 'paid', label: 'Paid' },
-                                        { key: 'pending', label: 'Pending' },
-                                    ].map((st) => {
-                                        const active = paymentStatus === st.key;
-                                        return (
-                                            <Pressable
-                                                key={st.key}
-                                                onPress={() => setPaymentStatus(st.key)}
-                                                style={[s.statusChip, active && s.statusChipActive]}
-                                            >
-                                                <Text style={[s.statusChipText, active && { color: '#fff' }]}>
-                                                    {st.label}
-                                                </Text>
-                                            </Pressable>
-                                        );
-                                    })}
-                                </View>
-                            </View>
 
                             <View style={s.inlineDiscountRow}>
                                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -814,19 +927,37 @@ export default function CreateSaleScreen({ navigation, route }) {
                             <Ionicons name="search-outline" size={16} color={colors.muted} />
                             <TextInput
                                 value={customerSearch}
-                                onChangeText={setCustomerSearch}
-                                placeholder="Search name or phone..."
+                                onChangeText={(t) => {
+                                    setCustomerSearch(t);
+                                    setCustomerPage(1);
+                                }}
+                                placeholder="Search name, phone, email..."
                                 placeholderTextColor={colors.muted}
                                 style={s.searchInput}
                             />
+                            {customerSearch ? (
+                                <Pressable
+                                    hitSlop={8}
+                                    onPress={() => {
+                                        setCustomerSearch('');
+                                        setCustomerPage(1);
+                                    }}
+                                >
+                                    <Ionicons name="close-circle" size={17} color={colors.muted} />
+                                </Pressable>
+                            ) : null}
                         </View>
-                        <ScrollView style={{ maxHeight: 340 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-                            {filteredCustomers.length === 0 ? (
+                        <ScrollView style={{ maxHeight: 320 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+                            {loadingCustomers ? (
+                                <View style={{ paddingVertical: 24, alignItems: 'center' }}>
+                                    <ActivityIndicator size="small" color={colors.orange} />
+                                </View>
+                            ) : pickerCustomerRows.length === 0 ? (
                                 <View style={s.emptyCart}>
                                     <Text style={s.emptyCartText}>No matching customers</Text>
                                 </View>
                             ) : (
-                                filteredCustomers.map((c) => (
+                                pickerCustomerRows.map((c) => (
                                     <Pressable
                                         key={String(c.id)}
                                         style={s.sheetRow}
@@ -850,11 +981,21 @@ export default function CreateSaleScreen({ navigation, route }) {
                                 ))
                             )}
                         </ScrollView>
+                        <PaginationBar
+                            compact
+                            page={safeCustomerPage}
+                            totalPages={pickerCustomersPages}
+                            totalRows={pickerCustomersTotal}
+                            pageSize={PICKER_PAGE_SIZE}
+                            currentCount={pickerCustomerRows.length}
+                            onPageChange={setCustomerPage}
+                            loading={loadingCustomers}
+                        />
                     </Pressable>
                 </Pressable>
             </Modal>
 
-            {/* Product Dropdown Picker Modal with Search */}
+            {/* Product Dropdown Picker Modal with API Search, Category Filter & Pagination */}
             <Modal
                 visible={showProductPicker}
                 transparent
@@ -873,30 +1014,75 @@ export default function CreateSaleScreen({ navigation, route }) {
                             <Ionicons name="search-outline" size={16} color={colors.muted} />
                             <TextInput
                                 value={query}
-                                onChangeText={setQuery}
+                                onChangeText={(t) => {
+                                    setQuery(t);
+                                    setProductPage(1);
+                                }}
                                 placeholder="Search product name, barcode, category..."
                                 placeholderTextColor={colors.muted}
                                 style={s.searchInput}
                                 autoFocus={false}
                             />
                             {query ? (
-                                <Pressable hitSlop={8} onPress={() => setQuery('')}>
+                                <Pressable
+                                    hitSlop={8}
+                                    onPress={() => {
+                                        setQuery('');
+                                        setProductPage(1);
+                                    }}
+                                >
                                     <Ionicons name="close-circle" size={17} color={colors.muted} />
                                 </Pressable>
                             ) : null}
                         </View>
-                        <ScrollView style={{ maxHeight: 360 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+                        {categories.length > 0 ? (
+                            <ScrollView
+                                horizontal
+                                showsHorizontalScrollIndicator={false}
+                                contentContainerStyle={s.pickerCatRow}
+                            >
+                                <Pressable
+                                    onPress={() => {
+                                        setPickerCategoryId('');
+                                        setProductPage(1);
+                                    }}
+                                    style={[s.pickerCatChip, !pickerCategoryId && s.pickerCatChipActive]}
+                                >
+                                    <Text style={[s.pickerCatText, !pickerCategoryId && s.pickerCatTextActive]}>
+                                        All
+                                    </Text>
+                                </Pressable>
+                                {categories.map((cat) => {
+                                    const active = String(pickerCategoryId) === String(cat.id);
+                                    return (
+                                        <Pressable
+                                            key={String(cat.id)}
+                                            onPress={() => {
+                                                setPickerCategoryId(active ? '' : String(cat.id));
+                                                setProductPage(1);
+                                            }}
+                                            style={[s.pickerCatChip, active && s.pickerCatChipActive]}
+                                        >
+                                            <Text style={[s.pickerCatText, active && s.pickerCatTextActive]}>
+                                                {cat.name}
+                                            </Text>
+                                        </Pressable>
+                                    );
+                                })}
+                            </ScrollView>
+                        ) : null}
+                        <ScrollView style={{ maxHeight: 320 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
                             {loadingCatalog ? (
                                 <View style={{ paddingVertical: 24, alignItems: 'center' }}>
                                     <ActivityIndicator size="small" color={colors.orange} />
                                 </View>
-                            ) : filteredProducts.length === 0 ? (
+                            ) : pickerProductRows.length === 0 ? (
                                 <View style={s.emptyCart}>
                                     <Ionicons name="cube-outline" size={28} color={colors.slate} />
                                     <Text style={s.emptyCartText}>No matching products</Text>
                                 </View>
                             ) : (
-                                filteredProducts.map((p) => (
+                                pickerProductRows.map((p) => (
                                     <Pressable
                                         key={String(p.id)}
                                         style={s.productRow}
@@ -926,6 +1112,16 @@ export default function CreateSaleScreen({ navigation, route }) {
                                 ))
                             )}
                         </ScrollView>
+                        <PaginationBar
+                            compact
+                            page={safeProductPage}
+                            totalPages={pickerProductsPages}
+                            totalRows={pickerProductsTotal}
+                            pageSize={PICKER_PAGE_SIZE}
+                            currentCount={pickerProductRows.length}
+                            onPageChange={setProductPage}
+                            loading={loadingCatalog}
+                        />
                     </Pressable>
                 </Pressable>
             </Modal>
@@ -1045,6 +1241,11 @@ const s = StyleSheet.create({
 
     searchBox: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#F3F5F9', borderRadius: 14, paddingHorizontal: 12, height: 44, marginBottom: 8 },
     searchInput: { flex: 1, fontFamily: fonts.medium, fontSize: 14, color: colors.text, paddingVertical: 0 },
+    pickerCatRow: { gap: 8, paddingBottom: 10 },
+    pickerCatChip: { paddingHorizontal: 11, paddingVertical: 5, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: '#F8FAFC' },
+    pickerCatChipActive: { backgroundColor: colors.orange, borderColor: colors.orange },
+    pickerCatText: { fontFamily: fonts.semibold, fontSize: 12, color: colors.navy },
+    pickerCatTextActive: { color: '#fff' },
 
     productRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderTopWidth: 1, borderTopColor: '#EEF1F6' },
     itemThumb: { width: 38, height: 38, borderRadius: 12, backgroundColor: '#EEF3FA' },

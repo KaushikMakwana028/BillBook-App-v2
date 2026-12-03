@@ -16,9 +16,17 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Header } from '../components/Header';
+import { PaginationBar } from '../components/PaginationBar';
 import { useAuth } from '../context/AuthContext';
 import { salesService } from '../services/salesService';
 import { colors, fonts } from '../theme';
+
+const INVOICES_PAGE_SIZE = 5;
+const INVOICE_STATUS_FILTERS = [
+    { key: 'all', label: 'All' },
+    { key: 'paid', label: 'Paid' },
+    { key: 'pending', label: 'Pending' },
+];
 
 const money = (n) => {
     const num = Number(n) || 0;
@@ -48,6 +56,10 @@ export default function CustomerDetailScreen({ navigation, route }) {
     const insets = useSafeAreaInsets();
 
     const [recentInvoices, setRecentInvoices] = useState([]);
+    const [invoicesPage, setInvoicesPage] = useState(1);
+    const [invoicesTotalRows, setInvoicesTotalRows] = useState(0);
+    const [invoicesTotalPages, setInvoicesTotalPages] = useState(1);
+    const [invoiceStatus, setInvoiceStatus] = useState('all');
     const [loadingInvoices, setLoadingInvoices] = useState(Boolean(c && !user?.isGuest));
 
     const anims = useRef([0, 1, 2, 3].map(() => new Animated.Value(0))).current;
@@ -64,14 +76,30 @@ export default function CustomerDetailScreen({ navigation, route }) {
             return;
         }
         let mounted = true;
-        const searchKey = phone10(c.phone) || c.name || '';
+        Promise.resolve().then(() => {
+            if (mounted) setLoadingInvoices(true);
+        });
+        const params = {
+            page: invoicesPage,
+            limit: INVOICES_PAGE_SIZE,
+        };
+        const numericId = Number(c.id);
+        if (Number.isFinite(numericId) && numericId > 0) {
+            params.customer_id = numericId;
+        } else {
+            params.search = phone10(c.phone) || c.name || '';
+        }
+        if (invoiceStatus !== 'all') {
+            params.status = invoiceStatus;
+        }
+
         salesService
-            .getSales({ search: searchKey, page: 1, limit: 5 })
+            .getSales(params, { useCache: false })
             .then((res) => {
                 if (!mounted) return;
                 if (res?.status && res?.data) {
                     const list = Array.isArray(res.data) ? res.data : res.data.sales || [];
-                    const mapped = list.slice(0, 5).map((sale, idx) => ({
+                    const mapped = list.map((sale, idx) => ({
                         id: sale.id ?? idx,
                         no: sale.invoice_number || `#${sale.id}`,
                         date: sale.sale_date || sale.date || '',
@@ -80,6 +108,18 @@ export default function CustomerDetailScreen({ navigation, route }) {
                         raw: sale,
                     }));
                     setRecentInvoices(mapped);
+                    const total =
+                        res.data.total_rows !== undefined ? Number(res.data.total_rows) : mapped.length;
+                    const tPages =
+                        res.data.total_pages !== undefined
+                            ? Number(res.data.total_pages)
+                            : Math.max(1, Math.ceil(total / INVOICES_PAGE_SIZE));
+                    setInvoicesTotalRows(total);
+                    setInvoicesTotalPages(Math.max(1, tPages));
+                } else {
+                    setRecentInvoices([]);
+                    setInvoicesTotalRows(0);
+                    setInvoicesTotalPages(1);
                 }
             })
             .catch(() => {})
@@ -90,7 +130,7 @@ export default function CustomerDetailScreen({ navigation, route }) {
         return () => {
             mounted = false;
         };
-    }, [c, user?.isGuest]);
+    }, [c, user?.isGuest, invoicesPage, invoiceStatus]);
 
     if (!c) {
         return (
@@ -187,51 +227,86 @@ export default function CustomerDetailScreen({ navigation, route }) {
                                 <Text style={s.seeAll}>See all</Text>
                             </Pressable>
                         </View>
+
+                        {!user?.isGuest ? (
+                            <View style={s.statusChipsRow}>
+                                {INVOICE_STATUS_FILTERS.map((sf) => {
+                                    const active = invoiceStatus === sf.key;
+                                    return (
+                                        <Pressable
+                                            key={sf.key}
+                                            onPress={() => {
+                                                setInvoiceStatus(sf.key);
+                                                setInvoicesPage(1);
+                                            }}
+                                            style={[s.statusChip, active && s.statusChipActive]}
+                                        >
+                                            <Text style={[s.statusChipText, active && s.statusChipTextActive]}>
+                                                {sf.label}
+                                            </Text>
+                                        </Pressable>
+                                    );
+                                })}
+                            </View>
+                        ) : null}
+
                         {loadingInvoices ? (
                             <ActivityIndicator size="small" color={colors.orange} style={{ marginVertical: 14 }} />
                         ) : recentInvoices.length === 0 ? (
                             <Text style={s.notes}>No invoices found for this customer yet.</Text>
                         ) : (
-                            recentInvoices.map((inv, idx) => {
-                                const stI = statusStyle(inv.status);
-                                return (
-                                    <Pressable
-                                        key={`${inv.id}-${idx}`}
-                                        style={[s.invRow, idx > 0 && s.invBorder]}
-                                        onPress={() =>
-                                            navigation.navigate('InvoiceDetail', {
-                                                invoice: {
-                                                    id: inv.id,
-                                                    no: inv.no,
-                                                    date: inv.date,
-                                                    customer: c.name,
-                                                    phone: c.phone,
-                                                    status: inv.status,
-                                                    amount: inv.amount,
-                                                    items: Array.isArray(inv.raw?.items)
-                                                        ? inv.raw.items
-                                                        : [{ name: 'Item', qty: 1, rate: inv.amount, amount: inv.amount }],
-                                                    raw: inv.raw,
-                                                },
-                                            })
-                                        }
-                                    >
-                                        <View style={s.itemIcon}>
-                                            <Ionicons name="document-text-outline" size={18} color={colors.blue} />
-                                        </View>
-                                        <View style={{ flex: 1 }}>
-                                            <Text style={s.invNo}>{inv.no}</Text>
-                                            <Text style={s.invDate}>{inv.date}</Text>
-                                        </View>
-                                        <View style={{ alignItems: 'flex-end' }}>
-                                            <Text style={s.invAmt}>{money(inv.amount)}</Text>
-                                            <View style={[s.badge, { backgroundColor: stI.bg, marginTop: 4 }]}>
-                                                <Text style={[s.badgeText, { color: stI.fg }]}>{inv.status}</Text>
+                            <>
+                                {recentInvoices.map((inv, idx) => {
+                                    const stI = statusStyle(inv.status);
+                                    return (
+                                        <Pressable
+                                            key={`${inv.id}-${idx}`}
+                                            style={[s.invRow, idx > 0 && s.invBorder]}
+                                            onPress={() =>
+                                                navigation.navigate('InvoiceDetail', {
+                                                    invoice: {
+                                                        id: inv.id,
+                                                        no: inv.no,
+                                                        date: inv.date,
+                                                        customer: c.name,
+                                                        phone: c.phone,
+                                                        status: inv.status,
+                                                        amount: inv.amount,
+                                                        items: Array.isArray(inv.raw?.items)
+                                                            ? inv.raw.items
+                                                            : [{ name: 'Item', qty: 1, rate: inv.amount, amount: inv.amount }],
+                                                        raw: inv.raw,
+                                                    },
+                                                })
+                                            }
+                                        >
+                                            <View style={s.itemIcon}>
+                                                <Ionicons name="document-text-outline" size={18} color={colors.blue} />
                                             </View>
-                                        </View>
-                                    </Pressable>
-                                );
-                            })
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={s.invNo}>{inv.no}</Text>
+                                                <Text style={s.invDate}>{inv.date}</Text>
+                                            </View>
+                                            <View style={{ alignItems: 'flex-end' }}>
+                                                <Text style={s.invAmt}>{money(inv.amount)}</Text>
+                                                <View style={[s.badge, { backgroundColor: stI.bg, marginTop: 4 }]}>
+                                                    <Text style={[s.badgeText, { color: stI.fg }]}>{inv.status}</Text>
+                                                </View>
+                                            </View>
+                                        </Pressable>
+                                    );
+                                })}
+                                <PaginationBar
+                                    compact
+                                    page={invoicesPage}
+                                    totalPages={invoicesTotalPages}
+                                    totalRows={invoicesTotalRows}
+                                    pageSize={INVOICES_PAGE_SIZE}
+                                    currentCount={recentInvoices.length}
+                                    onPageChange={setInvoicesPage}
+                                    loading={loadingInvoices}
+                                />
+                            </>
                         )}
                     </Animated.View>
 
@@ -319,6 +394,11 @@ const s = StyleSheet.create({
 
     itemsHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
     seeAll: { color: colors.orange, fontFamily: fonts.bold, fontSize: 12.5 },
+    statusChipsRow: { flexDirection: 'row', gap: 8, marginTop: 4, marginBottom: 8 },
+    statusChip: { paddingHorizontal: 11, paddingVertical: 5, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: '#F8FAFC' },
+    statusChipActive: { backgroundColor: colors.navy, borderColor: colors.navy },
+    statusChipText: { fontFamily: fonts.semibold, fontSize: 11.5, color: colors.navy },
+    statusChipTextActive: { color: '#fff' },
     invRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12 },
     invBorder: { borderTopWidth: 1, borderTopColor: '#EEF1F6' },
     itemIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: '#EEF3FA', alignItems: 'center', justifyContent: 'center' },
