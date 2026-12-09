@@ -23,6 +23,9 @@ import ProductsScreen from '../screens/ProductsScreen';
 import CategoriesScreen from '../screens/CategoriesScreen';
 import InvoiceTemplatesScreen from '../screens/InvoiceTemplatesScreen';
 import WhatsAppConnectScreen from '../screens/WhatsAppConnectScreen';
+import SupportScreen from '../screens/SupportScreen';
+import AboutScreen from '../screens/AboutScreen';
+import SubscriptionsScreen from '../screens/SubscriptionsScreen';
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
@@ -86,6 +89,9 @@ export default function AppNavigator() {
                         <Stack.Screen name="Categories" component={CategoriesScreen} options={{ animation: 'slide_from_right' }} />
                         <Stack.Screen name="InvoiceTemplates" component={InvoiceTemplatesScreen} options={{ animation: 'slide_from_right' }} />
                         <Stack.Screen name="WhatsAppConnect" component={WhatsAppConnectScreen} options={{ animation: 'slide_from_right' }} />
+                        <Stack.Screen name="Support" component={SupportScreen} options={{ animation: 'slide_from_right' }} />
+                        <Stack.Screen name="About" component={AboutScreen} options={{ animation: 'slide_from_right' }} />
+                        <Stack.Screen name="Subscriptions" component={SubscriptionsScreen} options={{ animation: 'slide_from_right' }} />
                     </>
                 ) : (
                     <>

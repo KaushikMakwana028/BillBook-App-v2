@@ -27,6 +27,14 @@ const ITEMS = [
         top: true,
     },
     {
+        key: 'Subscriptions',
+        title: 'Plans & Subscription',
+        sub: 'Manage your billbook24 plan',
+        icon: 'pricetags',
+        color: colors.orange,
+        screen: 'Subscriptions',
+    },
+    {
         key: 'Products',
         title: 'Products',
         sub: 'Inventory & stock levels',
@@ -57,6 +65,22 @@ const ITEMS = [
         icon: 'logo-whatsapp',
         color: '#16A34A',
         screen: 'WhatsAppConnect',
+    },
+    {
+        key: 'Support',
+        title: 'Help & Support',
+        sub: 'Contact us',
+        icon: 'headset',
+        color: colors.blue,
+        screen: 'Support',
+    },
+    {
+        key: 'About',
+        title: 'About',
+        sub: 'App info, terms & privacy',
+        icon: 'information-circle',
+        color: colors.navy,
+        screen: 'About',
     },
 ];
 
@@ -112,7 +136,6 @@ export default function MoreScreen({ navigation }) {
                 <Header title="More tools" bottomSpace={18} />
 
                 <Animated.View style={[s.body, introStyle]}>
-                    {/* Business profile — featured card */}
                     {top.map((item) => (
                         <Pressable
                             key={item.key}
@@ -130,7 +153,6 @@ export default function MoreScreen({ navigation }) {
                         </Pressable>
                     ))}
 
-                    {/* Rest */}
                     <View style={s.card}>
                         {rest.map((item, idx) => (
                             <Pressable
@@ -150,7 +172,6 @@ export default function MoreScreen({ navigation }) {
                         ))}
                     </View>
 
-                    {/* Account actions */}
                     <Text style={s.sectionLabel}>Account</Text>
 
                     <Pressable

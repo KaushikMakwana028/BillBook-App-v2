@@ -506,9 +506,6 @@ export default function DashboardScreen({ navigation }) {
                         <Text style={styles.date}>{todayLabel()}</Text>
                         {loading && !data ? <ActivityIndicator size="small" color={colors.orange} style={{ marginLeft: 6 }} /> : null}
                     </View>
-                    <Text style={styles.metricsFor}>
-                        Showing metrics for: {data?.filter_label || periodLabelText}. Total sales and inventory are in sync.
-                    </Text>
                 </Animated.View>
 
                 <Animated.View style={enter(0)}>
