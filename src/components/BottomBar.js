@@ -1,8 +1,9 @@
 import React, { useEffect, useRef } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAuth } from '../context/AuthContext';
 import { colors, fonts } from '../theme';
 
 // route name -> [active icon, inactive icon, label]
@@ -16,7 +17,7 @@ const TABS = {
 
 const FALLBACK_TAB = ['ellipse', 'ellipse-outline', 'Tab'];
 
-function TabItem({ focused, tab, onPress }) {
+function TabItem({ focused, tab, onPress, locked = false }) {
     const safeTab = Array.isArray(tab) && tab.length >= 3 ? tab : FALLBACK_TAB;
     const anim = useRef(new Animated.Value(focused ? 1 : 0)).current;
     const press = useRef(new Animated.Value(1)).current;
@@ -31,7 +32,7 @@ function TabItem({ focused, tab, onPress }) {
     return (
         <View style={{ flex: 1 }}>
             <Pressable onPress={onPress} onPressIn={() => pressTo(0.9)} onPressOut={() => pressTo(1)}>
-                <Animated.View style={[styles.item, { transform: [{ scale: press }] }]}>
+                <Animated.View style={[styles.item, locked && { opacity: 0.55 }, { transform: [{ scale: press }] }]}>
                     <View style={styles.iconBox}>
                         <Animated.View
                             style={[
@@ -53,6 +54,11 @@ function TabItem({ focused, tab, onPress }) {
                                 color={focused ? colors.orange : colors.muted}
                             />
                         </Animated.View>
+                        {locked ? (
+                            <View style={styles.lockDot}>
+                                <Ionicons name="lock-closed" size={9} color="#fff" />
+                            </View>
+                        ) : null}
                     </View>
                     <Text style={[styles.label, focused && styles.labelActive]} numberOfLines={1}>
                         {safeTab[2]}
@@ -65,6 +71,7 @@ function TabItem({ focused, tab, onPress }) {
 
 export default function BottomBar({ state, navigation, onAddPress }) {
     const insets = useSafeAreaInsets();
+    const { isPlanExpired } = useAuth();
     const addScale = useRef(new Animated.Value(1)).current;
 
     if (!state || !Array.isArray(state.routes) || !navigation) return null;
@@ -72,13 +79,32 @@ export default function BottomBar({ state, navigation, onAddPress }) {
     const addTo = (v) =>
         Animated.spring(addScale, { toValue: v, useNativeDriver: true, speed: 30, bounciness: 6 }).start();
 
+    const promptBuyPlan = () => {
+        Alert.alert(
+            'Plan Expired',
+            'Your plan has expired. Please buy a plan to continue.',
+            [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                    text: 'Buy Plan',
+                    onPress: () => navigation.navigate('Subscriptions'),
+                },
+            ]
+        );
+    };
+
     const items = state.routes.map((route, index) => {
         const focused = state.index === index;
+        const locked = isPlanExpired && route.name !== 'Home';
         const onPress = () => {
+            if (locked) {
+                promptBuyPlan();
+                return;
+            }
             const event = navigation.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
             if (!focused && !event.defaultPrevented) navigation.navigate(route.name, route.params);
         };
-        return <TabItem key={route.key} focused={focused} tab={TABS[route.name]} onPress={onPress} />;
+        return <TabItem key={route.key} focused={focused} tab={TABS[route.name]} onPress={onPress} locked={locked} />;
     });
 
     const mid = Math.ceil(items.length / 2);
@@ -89,13 +115,22 @@ export default function BottomBar({ state, navigation, onAddPress }) {
 
             <View style={styles.addWrap}>
                 <Pressable
-                    onPress={() => (typeof onAddPress === 'function' ? onAddPress() : null)}
+                    onPress={() => {
+                        if (isPlanExpired) {
+                            promptBuyPlan();
+                            return;
+                        }
+                        if (typeof onAddPress === 'function') onAddPress();
+                    }}
                     onPressIn={() => addTo(0.9)}
                     onPressOut={() => addTo(1)}
                 >
                     <Animated.View style={{ transform: [{ scale: addScale }] }}>
-                        <LinearGradient colors={colors.gradientOrange} style={styles.add}>
-                            <Ionicons name="add" size={32} color="#fff" />
+                        <LinearGradient
+                            colors={isPlanExpired ? ['#94A3B8', '#64748B'] : colors.gradientOrange}
+                            style={styles.add}
+                        >
+                            <Ionicons name={isPlanExpired ? 'lock-closed' : 'add'} size={isPlanExpired ? 26 : 32} color="#fff" />
                         </LinearGradient>
                     </Animated.View>
                 </Pressable>
@@ -123,6 +158,19 @@ const styles = StyleSheet.create({
     },
     item: { alignItems: 'center' },
     iconBox: { width: 48, height: 32, alignItems: 'center', justifyContent: 'center' },
+    lockDot: {
+        position: 'absolute',
+        top: 1,
+        right: 6,
+        width: 15,
+        height: 15,
+        borderRadius: 8,
+        backgroundColor: colors.danger,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 1.5,
+        borderColor: '#fff',
+    },
     pill: {
         position: 'absolute',
         width: 48,

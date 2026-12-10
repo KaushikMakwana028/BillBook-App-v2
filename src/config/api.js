@@ -64,6 +64,12 @@ export const ENDPOINTS = {
   WHATSAPP_PAIRING_CODE: 'api/whatsapp-pairing-code',
   WHATSAPP_LOGOUT: 'api/whatsapp-logout',
   SEND_INVOICE_WHATSAPP: 'api/send-invoice-whatsapp',
+
+  // Subscriptions & Razorpay
+  GET_PLANS: 'api/plans',
+  GET_MY_SUBSCRIPTION: 'api/my-subscription',
+  CREATE_SUBSCRIPTION_ORDER: 'api/create-subscription-order',
+  VERIFY_SUBSCRIPTION_PAYMENT: 'api/verify-subscription-payment',
 };
 
 export default {

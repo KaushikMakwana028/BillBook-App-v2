@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { apiClient, TOKEN_STORAGE_KEY } from '../services/apiClient';
 import { authService } from '../services/authService';
+import { clearPendingOrder } from '../utils/pendingPayment';
 import { storage } from '../utils/storage';
 
 const AuthContext = createContext(null);
@@ -163,6 +164,31 @@ export function AuthProvider({ children }) {
         return null;
     }, [updateUser]);
 
+    useEffect(() => {
+        apiClient.setPlanExpiredHandler((expiredSub) => {
+            setUser((prev) => {
+                if (!prev || prev.isGuest) return prev;
+                const nextSub = expiredSub || {
+                    ...(prev.subscription || {}),
+                    has_active_plan: false,
+                    status: 'expired',
+                    is_expired: true,
+                    is_trial: false,
+                    is_paid: false,
+                };
+                const merged = { ...prev, subscription: nextSub };
+                storage.setItem(USER_KEY, JSON.stringify(merged)).catch(() => {});
+                return merged;
+            });
+        });
+        return () => apiClient.setPlanExpiredHandler(null);
+    }, []);
+
+    const subscription = user && !user.isGuest ? user.subscription || null : null;
+    const isPlanExpired = Boolean(
+        user && !user.isGuest && subscription && subscription.has_active_plan === false
+    );
+
     const guestLogin = useCallback(async () => {
         apiClient.clearToken();
         setToken(null);
@@ -185,6 +211,7 @@ export function AuthProvider({ children }) {
             await storage.removeItem(TOKEN_STORAGE_KEY);
             await storage.removeItem(USER_KEY);
             await storage.removeItem(GUEST_KEY);
+            await clearPendingOrder();
         }
     }, [token]);
 
@@ -193,6 +220,8 @@ export function AuthProvider({ children }) {
             user,
             token,
             loading,
+            subscription,
+            isPlanExpired,
             sendOtp,
             resendOtp,
             registerInitiate,
@@ -206,6 +235,8 @@ export function AuthProvider({ children }) {
             user,
             token,
             loading,
+            subscription,
+            isPlanExpired,
             sendOtp,
             resendOtp,
             registerInitiate,

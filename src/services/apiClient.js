@@ -12,6 +12,11 @@ class ApiClient {
     this.token = null;
     this.cache = new Map();
     this.defaultTimeout = 30000;
+    this.onPlanExpired = null;
+  }
+
+  setPlanExpiredHandler(handler) {
+    this.onPlanExpired = typeof handler === 'function' ? handler : null;
   }
 
   setToken(token) {
@@ -162,6 +167,9 @@ class ApiClient {
       }
 
       if (!response.ok && !json.status) {
+        if (response.status === 403 && json?.data?.plan_expired && this.onPlanExpired) {
+          this.onPlanExpired(json.data.subscription || null);
+        }
         const error = new Error(json.message || `Request failed with code ${response.status}`);
         error.response = { data: json, status: response.status };
         throw error;

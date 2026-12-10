@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
     Alert,
     Animated,
@@ -9,11 +9,11 @@ import {
     Text,
     View,
 } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 
-import Header from '../components/Header';
+import { Header } from '../components/Header';
 import { useAuth } from '../context/AuthContext';
+import { subscriptionService } from '../services/subscriptionService';
 import { colors, fonts } from '../theme';
 
 const ITEMS = [
@@ -85,8 +85,45 @@ const ITEMS = [
 ];
 
 export default function MoreScreen({ navigation }) {
-    const { signOut } = useAuth();
-    const intro = useRef(new Animated.Value(0)).current;
+    const { user, signOut } = useAuth();
+    const isGuest = Boolean(user?.isGuest);
+    const [fetchedSubscription, setFetchedSubscription] = useState(null);
+    const [intro] = useState(() => new Animated.Value(0));
+
+    useEffect(() => {
+        if (isGuest) return undefined;
+        let cancelled = false;
+        const loadSub = () => {
+            subscriptionService
+                .getMySubscription({ useCache: false })
+                .then((res) => {
+                    if (!cancelled && res?.status && res?.data?.subscription) {
+                        setFetchedSubscription(res.data.subscription);
+                    }
+                })
+                .catch(() => {});
+        };
+        loadSub();
+        const unsub = navigation?.addListener?.('focus', loadSub);
+        return () => {
+            cancelled = true;
+            if (typeof unsub === 'function') unsub();
+        };
+    }, [isGuest, navigation]);
+
+    const subscription = fetchedSubscription || user?.subscription || null;
+
+    const subscriptionSub = (() => {
+        if (isGuest) return 'Free 30-day trial · Sign in to upgrade';
+        if (!subscription) return 'Free 30-day trial & paid plans';
+        if (subscription.status === 'trial') {
+            return `${subscription.plan_name || 'Free Trial'} · ${subscription.days_remaining} days left`;
+        }
+        if (subscription.status === 'active') {
+            return `${subscription.plan_name} · ${subscription.days_remaining} days left`;
+        }
+        return 'Plan expired · Tap to upgrade';
+    })();
 
     useEffect(() => {
         Animated.timing(intro, {
@@ -165,7 +202,9 @@ export default function MoreScreen({ navigation }) {
                                 </View>
                                 <View style={{ flex: 1 }}>
                                     <Text style={s.title}>{item.title}</Text>
-                                    <Text style={s.sub}>{item.sub}</Text>
+                                    <Text style={s.sub}>
+                                        {item.key === 'Subscriptions' ? subscriptionSub : item.sub}
+                                    </Text>
                                 </View>
                                 <Ionicons name="chevron-forward" size={18} color={colors.muted} />
                             </Pressable>

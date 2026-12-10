@@ -115,7 +115,7 @@ const IOS_PICKER_H = 190;
 /* ------------------------------------------------------------------ */
 
 export default function DashboardScreen({ navigation }) {
-    const { user, signOut } = useAuth();
+    const { user, signOut, isPlanExpired, updateUser } = useAuth();
     const insets = useSafeAreaInsets();
 
     const [period, setPeriod] = useState('This Year');
@@ -209,6 +209,9 @@ export default function DashboardScreen({ navigation }) {
                 if (res?.status && res?.data) {
                     setErrorMsg('');
                     setData(res.data);
+                    if (res.data.subscription) {
+                        updateUser({ subscription: res.data.subscription });
+                    }
                     runCount();
                     runGrow();
                 } else {
@@ -223,7 +226,7 @@ export default function DashboardScreen({ navigation }) {
                 setRefreshing(false);
             }
         },
-        [user?.isGuest, runCount, runGrow]
+        [user?.isGuest, runCount, runGrow, updateUser]
     );
 
     useEffect(() => {
@@ -469,11 +472,37 @@ export default function DashboardScreen({ navigation }) {
         ['Mobile', mobileVal ? `+91 ${mobileVal}` : '—'],
     ];
 
+    const promptBuyPlan = () => {
+        Alert.alert(
+            'Plan Expired',
+            'Your plan has expired. Please buy a plan to continue.',
+            [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Buy Plan', onPress: () => navigation.navigate('Subscriptions') },
+            ]
+        );
+    };
+
+    const confirmLogout = () => {
+        Alert.alert('Log out?', 'You will need to sign in again to access your account.', [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Log out', style: 'destructive', onPress: () => signOut() },
+        ]);
+    };
+
+    const guardedNavigate = (screen, params) => {
+        if (isPlanExpired && screen !== 'Subscriptions') {
+            promptBuyPlan();
+            return;
+        }
+        navigation.navigate(screen, params);
+    };
+
     const SHORTCUTS = [
-        { label: 'New Sale', icon: 'receipt-outline', color: colors.blue, onPress: () => navigation.navigate('CreateSale') },
-        { label: 'Add Product', icon: 'add-circle-outline', color: colors.success, onPress: () => navigation.navigate('Products') },
-        { label: 'Add Party', icon: 'person-add-outline', color: colors.orange, onPress: () => navigation.navigate('Customers') },
-        { label: 'Templates', icon: 'document-text-outline', color: colors.danger, onPress: () => navigation.navigate('InvoiceTemplates') },
+        { label: 'New Sale', icon: 'receipt-outline', color: colors.blue, onPress: () => guardedNavigate('CreateSale') },
+        { label: 'Add Product', icon: 'add-circle-outline', color: colors.success, onPress: () => guardedNavigate('Products') },
+        { label: 'Add Party', icon: 'person-add-outline', color: colors.orange, onPress: () => guardedNavigate('Customers') },
+        { label: 'Templates', icon: 'document-text-outline', color: colors.danger, onPress: () => guardedNavigate('InvoiceTemplates') },
     ];
 
     const periodLabelText =
@@ -497,7 +526,34 @@ export default function DashboardScreen({ navigation }) {
                     avatar={name.charAt(0)}
                     subtitle={`${greeting},`}
                     title={name}
+                    actions={
+                        isPlanExpired
+                            ? [{ icon: 'log-out-outline', onPress: confirmLogout }]
+                            : undefined
+                    }
                 />
+
+                {isPlanExpired ? (
+                    <View style={styles.expiredWrap}>
+                        <View style={styles.expiredBanner}>
+                            <View style={styles.expiredIconBox}>
+                                <Ionicons name="lock-closed" size={20} color="#fff" />
+                            </View>
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.expiredTitle}>Plan Expired</Text>
+                                <Text style={styles.expiredSub}>
+                                    Buy a plan to unlock invoices, customers, products & billing.
+                                </Text>
+                            </View>
+                            <Pressable
+                                onPress={() => navigation.navigate('Subscriptions')}
+                                style={({ pressed }) => [styles.expiredBtn, pressed && { opacity: 0.9 }]}
+                            >
+                                <Text style={styles.expiredBtnText}>Buy Plan</Text>
+                            </Pressable>
+                        </View>
+                    </View>
+                ) : null}
 
                 {/* ---------- Date, summary line, period filter ---------- */}
                 <Animated.View style={[styles.intro, enter(0)]}>
@@ -730,7 +786,7 @@ export default function DashboardScreen({ navigation }) {
                                 <Text style={styles.sectionTitle}>Recent Invoices</Text>
                                 <Text style={styles.meta}>Latest 5 store transactions</Text>
                             </View>
-                            <Pressable style={styles.iconBtn} onPress={() => navigation.navigate('Invoices')}>
+                            <Pressable style={styles.iconBtn} onPress={() => guardedNavigate('Invoices')}>
                                 <Ionicons name="arrow-up-outline" size={16} color={colors.slate} style={{ transform: [{ rotate: '45deg' }] }} />
                             </Pressable>
                         </View>
@@ -744,7 +800,7 @@ export default function DashboardScreen({ navigation }) {
                                 <Pressable
                                     key={inv.id}
                                     onPress={() =>
-                                        navigation.navigate('InvoiceDetail', {
+                                        guardedNavigate('InvoiceDetail', {
                                             invoice: {
                                                 id: inv.saleId || inv.id,
                                                 no: inv.invoiceNo,
@@ -779,7 +835,7 @@ export default function DashboardScreen({ navigation }) {
                         )}
 
                         <Pressable
-                            onPress={() => navigation.navigate('Invoices')}
+                            onPress={() => guardedNavigate('Invoices')}
                             style={({ pressed }) => [styles.darkBtn, pressed && styles.pressed]}
                         >
                             <Text style={styles.darkBtnText}>View All Invoices & Records</Text>
@@ -835,7 +891,7 @@ export default function DashboardScreen({ navigation }) {
                                 <Pressable
                                     key={p.id}
                                     onPress={() =>
-                                        navigation.navigate('Products', {
+                                        guardedNavigate('Products', {
                                             editProductId: p.rawId || p.id,
                                             initialProduct: p.raw,
                                         })
@@ -867,7 +923,7 @@ export default function DashboardScreen({ navigation }) {
                                 <Text style={styles.sectionTitle}>Business Summary</Text>
                                 <Text style={styles.meta}>Connected profile</Text>
                             </View>
-                            <Pressable style={styles.iconBtn} onPress={() => navigation.navigate('More')}>
+                            <Pressable style={styles.iconBtn} onPress={() => guardedNavigate('More')}>
                                 <Ionicons name="create-outline" size={16} color={colors.slate} />
                             </Pressable>
                         </View>
@@ -882,7 +938,7 @@ export default function DashboardScreen({ navigation }) {
                         </View>
 
                         <Pressable
-                            onPress={() => navigation.navigate('More')}
+                            onPress={() => guardedNavigate('More')}
                             style={({ pressed }) => [styles.darkBtn, pressed && styles.pressed]}
                         >
                             <Text style={styles.darkBtnText}>Manage Store Settings</Text>
@@ -1273,4 +1329,32 @@ const styles = StyleSheet.create({
         width: '100%',
         height: IOS_PICKER_H,
     },
+    expiredWrap: { paddingHorizontal: 16, marginTop: 14 },
+    expiredBanner: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 12,
+        backgroundColor: '#FEF2F2',
+        borderWidth: 1,
+        borderColor: '#FECACA',
+        borderRadius: 18,
+        padding: 14,
+    },
+    expiredIconBox: {
+        width: 38,
+        height: 38,
+        borderRadius: 12,
+        backgroundColor: colors.danger,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    expiredTitle: { fontFamily: fonts.extrabold, fontSize: 14.5, color: colors.danger },
+    expiredSub: { fontFamily: fonts.medium, fontSize: 12, color: colors.navy, marginTop: 2, lineHeight: 16 },
+    expiredBtn: {
+        backgroundColor: colors.orange,
+        paddingHorizontal: 14,
+        paddingVertical: 9,
+        borderRadius: 10,
+    },
+    expiredBtnText: { fontFamily: fonts.bold, fontSize: 12.5, color: '#fff' },
 });

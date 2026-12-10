@@ -59,7 +59,7 @@ function MainTabs() {
 }
 
 export default function AppNavigator() {
-    const { user, loading } = useAuth();
+    const { user, loading, isPlanExpired } = useAuth();
 
     if (loading) {
         return (
@@ -79,20 +79,27 @@ export default function AppNavigator() {
                 }}
             >
                 {user ? (
-                    <>
-                        <Stack.Screen name="Main" component={MainTabs} />
-                        <Stack.Screen name="InvoiceDetail" component={InvoiceDetailScreen} options={{ animation: 'slide_from_right' }} />
-                        <Stack.Screen name="CustomerDetail" component={CustomerDetailScreen} options={{ animation: 'slide_from_right' }} />
-                        <Stack.Screen name="CreateSale" component={CreateSaleScreen} options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
-                        <Stack.Screen name="BusinessProfile" component={BusinessProfileScreen} options={{ animation: 'slide_from_right' }} />
-                        <Stack.Screen name="Products" component={ProductsScreen} options={{ animation: 'slide_from_right' }} />
-                        <Stack.Screen name="Categories" component={CategoriesScreen} options={{ animation: 'slide_from_right' }} />
-                        <Stack.Screen name="InvoiceTemplates" component={InvoiceTemplatesScreen} options={{ animation: 'slide_from_right' }} />
-                        <Stack.Screen name="WhatsAppConnect" component={WhatsAppConnectScreen} options={{ animation: 'slide_from_right' }} />
-                        <Stack.Screen name="Support" component={SupportScreen} options={{ animation: 'slide_from_right' }} />
-                        <Stack.Screen name="About" component={AboutScreen} options={{ animation: 'slide_from_right' }} />
-                        <Stack.Screen name="Subscriptions" component={SubscriptionsScreen} options={{ animation: 'slide_from_right' }} />
-                    </>
+                    isPlanExpired ? (
+                        <>
+                            <Stack.Screen name="Main" component={MainTabs} />
+                            <Stack.Screen name="Subscriptions" component={SubscriptionsScreen} options={{ animation: 'slide_from_right' }} />
+                        </>
+                    ) : (
+                        <>
+                            <Stack.Screen name="Main" component={MainTabs} />
+                            <Stack.Screen name="InvoiceDetail" component={InvoiceDetailScreen} options={{ animation: 'slide_from_right' }} />
+                            <Stack.Screen name="CustomerDetail" component={CustomerDetailScreen} options={{ animation: 'slide_from_right' }} />
+                            <Stack.Screen name="CreateSale" component={CreateSaleScreen} options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
+                            <Stack.Screen name="BusinessProfile" component={BusinessProfileScreen} options={{ animation: 'slide_from_right' }} />
+                            <Stack.Screen name="Products" component={ProductsScreen} options={{ animation: 'slide_from_right' }} />
+                            <Stack.Screen name="Categories" component={CategoriesScreen} options={{ animation: 'slide_from_right' }} />
+                            <Stack.Screen name="InvoiceTemplates" component={InvoiceTemplatesScreen} options={{ animation: 'slide_from_right' }} />
+                            <Stack.Screen name="WhatsAppConnect" component={WhatsAppConnectScreen} options={{ animation: 'slide_from_right' }} />
+                            <Stack.Screen name="Support" component={SupportScreen} options={{ animation: 'slide_from_right' }} />
+                            <Stack.Screen name="About" component={AboutScreen} options={{ animation: 'slide_from_right' }} />
+                            <Stack.Screen name="Subscriptions" component={SubscriptionsScreen} options={{ animation: 'slide_from_right' }} />
+                        </>
+                    )
                 ) : (
                     <>
                         <Stack.Screen name="Login" component={LoginScreen} />
