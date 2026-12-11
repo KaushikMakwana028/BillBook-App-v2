@@ -234,6 +234,18 @@ export default function SignupScreen({ navigation }) {
                                 <Text style={styles.footerLink}>Login</Text>
                             </Pressable>
                         </View>
+
+                        <Text style={styles.legalNote}>
+                            By creating an account, you agree to our{' '}
+                            <Text style={styles.legalLink} onPress={() => navigation.navigate('TermsConditions')}>
+                                Terms & Conditions
+                            </Text>
+                            {' '}and{' '}
+                            <Text style={styles.legalLink} onPress={() => navigation.navigate('PrivacyPolicy')}>
+                                Privacy Policy
+                            </Text>
+                            .
+                        </Text>
                     </Animated.View>
                 </ScrollView>
             </KeyboardAvoidingView>
@@ -350,4 +362,14 @@ const styles = StyleSheet.create({
     footer: { flexDirection: 'row', justifyContent: 'center', marginTop: 26 },
     footerText: { color: colors.muted, fontSize: 14, fontFamily: fonts.medium },
     footerLink: { color: colors.orange, fontSize: 14, fontFamily: fonts.extrabold },
+    legalNote: {
+        marginTop: 14,
+        textAlign: 'center',
+        color: colors.muted,
+        fontSize: 12,
+        fontFamily: fonts.medium,
+        lineHeight: 18,
+        paddingHorizontal: 12,
+    },
+    legalLink: { color: colors.navy, fontFamily: fonts.bold, textDecorationLine: 'underline' },
 });

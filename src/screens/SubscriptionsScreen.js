@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
     ActivityIndicator,
-    Alert,
     Linking,
     Pressable,
     RefreshControl,
@@ -10,10 +9,12 @@ import {
     Text,
     View,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 
 import { Header } from '../components/Header';
 import { useAuth } from '../context/AuthContext';
+import { useAppAlert } from '../context/AlertContext';
 import { usePayment } from '../context/PaymentContext';
 import { subscriptionService } from '../services/subscriptionService';
 import { colors, fonts } from '../theme';
@@ -113,16 +114,9 @@ const formatDate = (iso) => {
     return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 };
 
-const openUrl = async (url) => {
-    try {
-        await Linking.openURL(url);
-    } catch {
-        Alert.alert('Unable to open', 'No app is available to open this link.');
-    }
-};
-
 export default function SubscriptionsScreen({ navigation }) {
     const { user, signOut, isPlanExpired } = useAuth();
+    const { showAlert } = useAppAlert();
     const { creatingOrderPlanId, verifying, paymentVersion, startPlanCheckout, verifyOrder } = usePayment();
     const isGuest = Boolean(user?.isGuest);
 
@@ -236,28 +230,59 @@ export default function SubscriptionsScreen({ navigation }) {
     }, [isGuest, fetchSubscriptionData, paymentVersion]);
 
     const confirmLogout = () => {
-        Alert.alert('Log out?', 'You will need to sign in again to access your account.', [
-            { text: 'Cancel', style: 'cancel' },
-            { text: 'Log out', style: 'destructive', onPress: () => signOut() },
-        ]);
+        showAlert({
+            type: 'confirm',
+            icon: 'log-out-outline',
+            title: 'Log out?',
+            message: 'You will need to sign in again to access your account.',
+            buttons: [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Log out', style: 'destructive', onPress: () => signOut() },
+            ],
+        });
     };
 
     const statusMeta = (() => {
         if (!subscription) {
-            return { label: 'CHECKING', bg: '#E8EEF7', fg: colors.navy };
+            return {
+                label: 'CHECKING',
+                gradient: colors.gradientNavy,
+                pillBg: 'rgba(255,255,255,0.18)',
+                pillFg: '#fff',
+                barColor: colors.orange,
+            };
         }
         if (subscription.status === 'active') {
-            return { label: 'ACTIVE PLAN', bg: '#E7F7EE', fg: colors.success };
+            return {
+                label: 'ACTIVE PLAN',
+                gradient: ['#0B2E59', '#0F4C81'],
+                pillBg: '#22C55E',
+                pillFg: '#fff',
+                barColor: '#22C55E',
+            };
         }
         if (subscription.status === 'trial') {
-            return { label: 'FREE TRIAL', bg: '#FFF4E5', fg: colors.orangeDark };
+            return {
+                label: 'FREE TRIAL',
+                gradient: colors.gradientNavy,
+                pillBg: colors.orange,
+                pillFg: '#fff',
+                barColor: colors.orange,
+            };
         }
-        return { label: 'EXPIRED', bg: '#FDECEC', fg: colors.danger };
+        return {
+            label: 'EXPIRED',
+            gradient: ['#991B1B', '#DC2626'],
+            pillBg: 'rgba(255,255,255,0.22)',
+            pillFg: '#fff',
+            barColor: '#FCA5A5',
+        };
     })();
 
     const daysRemaining = Number(subscription?.days_remaining ?? 0);
     const daysTotal = Math.max(1, Number(subscription?.days_total ?? 30));
     const progressPct = Math.min(100, Math.max(0, Number(subscription?.progress_percent ?? 0)));
+    const remainingBarWidth = subscription?.is_expired ? 100 : Math.max(6, 100 - progressPct);
 
     return (
         <View style={s.screen}>
@@ -275,7 +300,7 @@ export default function SubscriptionsScreen({ navigation }) {
                 <Header
                     title="Plans & Subscription"
                     subtitle="Choose the plan that fits your business"
-                    bottomSpace={22}
+                    bottomSpace={26}
                     onBack={() => navigation?.goBack?.()}
                     actions={
                         isPlanExpired
@@ -285,54 +310,73 @@ export default function SubscriptionsScreen({ navigation }) {
                 />
 
                 <View style={s.body}>
+                    {/* Hero Current Plan Banner */}
                     {subscription ? (
-                        <View style={s.statusCard}>
-                            <View style={s.statusTop}>
+                        <LinearGradient
+                            colors={statusMeta.gradient}
+                            start={{ x: 0, y: 0 }}
+                            end={{ x: 1, y: 1 }}
+                            style={s.heroCard}
+                        >
+                            <View style={s.heroGlow} />
+
+                            <View style={s.heroTop}>
                                 <View style={{ flex: 1 }}>
-                                    <Text style={s.statusCaption}>CURRENT PLAN</Text>
-                                    <Text style={s.statusTitle}>{subscription.plan_name || 'Free Trial'}</Text>
+                                    <View style={s.heroLabelRow}>
+                                        <View style={[s.heroStatusPill, { backgroundColor: statusMeta.pillBg }]}>
+                                            <View style={s.heroDot} />
+                                            <Text style={[s.heroStatusText, { color: statusMeta.pillFg }]}>
+                                                {statusMeta.label}
+                                            </Text>
+                                        </View>
+                                    </View>
+                                    <Text style={s.heroPlanName}>
+                                        {subscription.plan_name || 'Free Trial'}
+                                    </Text>
                                 </View>
-                                <View style={[s.statusBadge, { backgroundColor: statusMeta.bg }]}>
-                                    <Text style={[s.statusBadgeText, { color: statusMeta.fg }]}>
-                                        {statusMeta.label}
+
+                                <View style={s.daysBadge}>
+                                    <Text style={s.daysBadgeNum}>
+                                        {subscription.is_expired ? '0' : daysRemaining}
+                                    </Text>
+                                    <Text style={s.daysBadgeLabel}>
+                                        {subscription.is_expired
+                                            ? 'EXPIRED'
+                                            : daysRemaining === 1
+                                            ? 'DAY LEFT'
+                                            : 'DAYS LEFT'}
                                     </Text>
                                 </View>
                             </View>
 
-                            <View style={s.daysRow}>
-                                <Text style={s.daysCount}>
-                                    {subscription.is_expired
-                                        ? 'Your plan has expired'
-                                        : `${daysRemaining} ${daysRemaining === 1 ? 'day' : 'days'} remaining`}
-                                </Text>
-                                <Text style={s.daysSub}>
-                                    {subscription.is_trial
-                                        ? `Auto-counted from ${formatDate(subscription.start_date)}`
-                                        : `Valid till ${formatDate(subscription.end_date)}`}
-                                </Text>
-                            </View>
-
-                            <View style={s.progressTrack}>
+                            <View style={s.heroProgressTrack}>
                                 <View
                                     style={[
-                                        s.progressFill,
+                                        s.heroProgressFill,
                                         {
-                                            width: `${subscription.is_expired ? 100 : Math.max(6, 100 - progressPct)}%`,
-                                            backgroundColor: subscription.is_expired
-                                                ? colors.danger
-                                                : subscription.is_trial
-                                                ? colors.orange
-                                                : colors.success,
+                                            width: `${remainingBarWidth}%`,
+                                            backgroundColor: statusMeta.barColor,
                                         },
                                     ]}
                                 />
                             </View>
 
-                            <View style={s.dateRow}>
-                                <Text style={s.dateText}>Start: {formatDate(subscription.start_date)}</Text>
-                                <Text style={s.dateText}>End: {formatDate(subscription.end_date)}</Text>
+                            <View style={s.heroDatesRow}>
+                                <View style={s.heroDateChip}>
+                                    <Ionicons name="calendar-outline" size={13} color="rgba(255,255,255,0.8)" />
+                                    <Text style={s.heroDateText}>
+                                        Started {formatDate(subscription.start_date)}
+                                    </Text>
+                                </View>
+                                <View style={s.heroDateChip}>
+                                    <Ionicons name="time-outline" size={13} color="rgba(255,255,255,0.8)" />
+                                    <Text style={s.heroDateText}>
+                                        {subscription.is_expired ? 'Ended ' : 'Valid till '}
+                                        {formatDate(subscription.end_date)}
+                                    </Text>
+                                </View>
                             </View>
-                        </View>
+                        </LinearGradient>
                     ) : null}
 
                     {!!errorMsg && (
@@ -341,6 +385,11 @@ export default function SubscriptionsScreen({ navigation }) {
                             <Text style={s.warnText}>{errorMsg}</Text>
                         </View>
                     )}
+
+                    <View style={s.sectionHead}>
+                        <Text style={s.sectionTitle}>Available Plans</Text>
+                        <Text style={s.sectionSub}>Instant activation via Razorpay</Text>
+                    </View>
 
                     {loading ? (
                         <View style={s.loadingBox}>
@@ -356,24 +405,30 @@ export default function SubscriptionsScreen({ navigation }) {
                                 subscription?.status === 'active';
                             const isCurrentTrial =
                                 isFree && Boolean(subscription?.is_trial) && subscription?.status === 'trial';
+                            const isActiveCard = isCurrentPaid || isCurrentTrial;
                             const busy = creatingOrderPlanId === p.id;
+                            const savings =
+                                !isFree && p.original_price && Number(p.original_price) > Number(p.price)
+                                    ? Math.round(Number(p.original_price) - Number(p.price))
+                                    : 0;
 
                             return (
                                 <View
                                     key={p.id || p.slug}
                                     style={[
                                         s.planCard,
-                                        p.is_featured && s.planCardFeatured,
-                                        (isCurrentPaid || isCurrentTrial) && s.planCardActive,
+                                        p.is_featured && !isActiveCard && s.planCardFeatured,
+                                        isActiveCard && s.planCardActive,
                                     ]}
                                 >
-                                    {!!p.badge && (
-                                        <View
-                                            style={[
-                                                s.ribbon,
-                                                isFree && { backgroundColor: colors.navy },
-                                            ]}
-                                        >
+                                    {/* Top-right Ribbon: Active Plan takes priority and highlights strongly */}
+                                    {isActiveCard ? (
+                                        <View style={[s.ribbon, s.ribbonActive]}>
+                                            <Ionicons name="checkmark-circle" size={13} color="#fff" />
+                                            <Text style={s.ribbonText}>CURRENTLY ACTIVE</Text>
+                                        </View>
+                                    ) : p.badge ? (
+                                        <View style={[s.ribbon, isFree && { backgroundColor: colors.navy }]}>
                                             <Ionicons
                                                 name={isFree ? 'gift-outline' : 'star'}
                                                 size={12}
@@ -381,40 +436,73 @@ export default function SubscriptionsScreen({ navigation }) {
                                             />
                                             <Text style={s.ribbonText}>{p.badge}</Text>
                                         </View>
-                                    )}
+                                    ) : null}
 
-                                    <Text style={s.planName}>{p.name}</Text>
+                                    <View style={s.planHeaderRow}>
+                                        <Text style={s.planName}>{p.name}</Text>
+                                        {isActiveCard && p.badge && !isFree ? (
+                                            <View style={s.secondaryTag}>
+                                                <Text style={s.secondaryTagText}>{p.badge}</Text>
+                                            </View>
+                                        ) : null}
+                                    </View>
                                     {!!p.tagline && <Text style={s.planTagline}>{p.tagline}</Text>}
 
                                     <View style={s.priceRow}>
-                                        <Text style={s.price}>{isFree ? 'FREE' : inr(p.price)}</Text>
+                                        <Text style={[s.price, isActiveCard && { color: '#15803D' }]}>
+                                            {isFree ? 'FREE' : inr(p.price)}
+                                        </Text>
                                         <Text style={s.cycle}>/ {p.duration_label || `${p.duration_days} Days`}</Text>
-                                        {!isFree && p.original_price && Number(p.original_price) > Number(p.price) ? (
-                                            <Text style={s.strike}>{inr(p.original_price)}</Text>
+                                        {savings > 0 ? (
+                                            <>
+                                                <Text style={s.strike}>{inr(p.original_price)}</Text>
+                                                <View style={s.saveChip}>
+                                                    <Text style={s.saveChipText}>Save {inr(savings)}</Text>
+                                                </View>
+                                            </>
                                         ) : null}
                                     </View>
+
+                                    {isActiveCard ? (
+                                        <View style={s.activeStrip}>
+                                            <View style={s.activeStripDot} />
+                                            <Text style={s.activeStripText}>
+                                                Active till {formatDate(subscription?.end_date)} · {daysRemaining} of{' '}
+                                                {daysTotal} days left
+                                            </Text>
+                                        </View>
+                                    ) : null}
 
                                     <View style={s.features}>
                                         {(Array.isArray(p.features) ? p.features : []).map((f) => (
                                             <View key={f} style={s.featureRow}>
-                                                <Ionicons name="checkmark-circle" size={18} color={colors.orange} />
+                                                <Ionicons
+                                                    name="checkmark-circle"
+                                                    size={18}
+                                                    color={isActiveCard ? colors.success : colors.orange}
+                                                />
                                                 <Text style={s.featureText}>{f}</Text>
                                             </View>
                                         ))}
                                     </View>
 
                                     {isFree ? (
-                                        <View style={s.freeFooter}>
+                                        <View style={[s.freeFooter, isCurrentTrial && s.freeFooterActive]}>
                                             <Ionicons
-                                                name={isCurrentTrial ? 'time-outline' : 'checkmark-done-outline'}
+                                                name={isCurrentTrial ? 'sparkles' : 'checkmark-done-outline'}
                                                 size={18}
-                                                color={isCurrentTrial ? colors.orangeDark : colors.muted}
+                                                color={isCurrentTrial ? '#15803D' : colors.muted}
                                             />
-                                            <Text style={s.freeFooterText}>
+                                            <Text
+                                                style={[
+                                                    s.freeFooterText,
+                                                    isCurrentTrial && { color: '#15803D' },
+                                                ]}
+                                            >
                                                 {isCurrentTrial
-                                                    ? `Active · ${daysRemaining} of ${daysTotal} days left`
+                                                    ? `Free Trial Active · ${daysRemaining} of ${daysTotal} days left`
                                                     : subscription?.is_paid
-                                                    ? 'Included free starter trial'
+                                                    ? 'Included 30-day starter trial'
                                                     : '30-day free trial period ended'}
                                             </Text>
                                         </View>
@@ -424,29 +512,40 @@ export default function SubscriptionsScreen({ navigation }) {
                                             disabled={Boolean(creatingOrderPlanId)}
                                             onPress={() => startPlanCheckout(p)}
                                             style={({ pressed }) => [
-                                                s.cta,
-                                                p.is_featured ? s.ctaPrimary : s.ctaOutline,
+                                                { marginTop: 18 },
                                                 pressed && { opacity: 0.9 },
                                                 busy && { opacity: 0.7 },
                                             ]}
                                         >
-                                            {busy ? (
-                                                <ActivityIndicator
-                                                    color={p.is_featured ? '#fff' : colors.navy}
-                                                    size="small"
-                                                />
-                                            ) : (
-                                                <Text
-                                                    style={[
-                                                        s.ctaText,
-                                                        p.is_featured ? s.ctaTextPrimary : s.ctaTextOutline,
-                                                    ]}
-                                                >
-                                                    {isCurrentPaid
-                                                        ? `Extend ${p.name}`
-                                                        : `Pay ${inr(p.price)} with Razorpay`}
-                                                </Text>
-                                            )}
+                                            <LinearGradient
+                                                colors={
+                                                    isCurrentPaid
+                                                        ? ['#16A34A', '#15803D']
+                                                        : p.is_featured
+                                                        ? colors.gradientOrange
+                                                        : colors.gradientNavy
+                                                }
+                                                start={{ x: 0, y: 0 }}
+                                                end={{ x: 1, y: 1 }}
+                                                style={s.ctaGrad}
+                                            >
+                                                {busy ? (
+                                                    <ActivityIndicator color="#fff" size="small" />
+                                                ) : (
+                                                    <>
+                                                        <Ionicons
+                                                            name={isCurrentPaid ? 'refresh-circle' : 'shield-checkmark'}
+                                                            size={18}
+                                                            color="#fff"
+                                                        />
+                                                        <Text style={s.ctaGradText}>
+                                                            {isCurrentPaid
+                                                                ? `Extend Plan (+${p.duration_label || '30 Days'}) · ${inr(p.price)}`
+                                                                : `Activate for ${inr(p.price)}`}
+                                                        </Text>
+                                                    </>
+                                                )}
+                                            </LinearGradient>
                                         </Pressable>
                                     )}
                                 </View>
@@ -461,6 +560,13 @@ export default function SubscriptionsScreen({ navigation }) {
                                 const isPendingRow = String(h.status || '').toLowerCase() === 'created';
                                 return (
                                     <View key={h.id || idx} style={[s.historyRow, idx > 0 && s.historyBorder]}>
+                                        <View style={s.historyIcon}>
+                                            <Ionicons
+                                                name={h.status === 'paid' ? 'checkmark-done' : 'time-outline'}
+                                                size={17}
+                                                color={h.status === 'paid' ? colors.success : colors.orangeDark}
+                                            />
+                                        </View>
                                         <View style={{ flex: 1 }}>
                                             <Text style={s.historyPlan}>{h.plan_name || 'Subscription'}</Text>
                                             <Text style={s.historyMeta}>
@@ -511,7 +617,9 @@ export default function SubscriptionsScreen({ navigation }) {
                     ) : null}
 
                     <View style={s.helpCard}>
-                        <Ionicons name="chatbubbles-outline" size={20} color={colors.navy} />
+                        <View style={s.helpIconBox}>
+                            <Ionicons name="chatbubbles-outline" size={20} color={colors.navy} />
+                        </View>
                         <View style={{ flex: 1 }}>
                             <Text style={s.helpTitle}>Need help with billing?</Text>
                             <Text style={s.helpSub}>Talk to Vision Technolabs support on WhatsApp.</Text>
@@ -519,10 +627,16 @@ export default function SubscriptionsScreen({ navigation }) {
                         <Pressable
                             accessibilityRole="button"
                             onPress={() =>
-                                openUrl(
+                                Linking.openURL(
                                     `https://wa.me/${COMPANY.whatsapp}?text=${encodeURIComponent(
                                         'Hi, I need help with my billbook24 subscription plan.'
                                     )}`
+                                ).catch(() =>
+                                    showAlert({
+                                        type: 'warning',
+                                        title: 'Unable to open',
+                                        message: 'No app is available to open WhatsApp.',
+                                    })
                                 )
                             }
                             style={({ pressed }) => [s.helpBtn, pressed && { opacity: 0.85 }]}
@@ -538,52 +652,92 @@ export default function SubscriptionsScreen({ navigation }) {
 
 const shadow = {
     shadowColor: colors.navy,
-    shadowOpacity: 0.07,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 5 },
-    elevation: 3,
+    shadowOpacity: 0.08,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 4,
 };
 
 const s = StyleSheet.create({
     screen: { flex: 1, backgroundColor: colors.bg },
-    body: { paddingHorizontal: 16, marginTop: -8 },
+    body: { paddingHorizontal: 16, marginTop: -18 },
 
-    statusCard: {
-        backgroundColor: '#fff',
-        borderRadius: 20,
-        padding: 18,
-        marginBottom: 16,
-        borderWidth: 1,
-        borderColor: '#E8ECF2',
-        ...shadow,
+    /* Hero Current Plan Card */
+    heroCard: {
+        borderRadius: 24,
+        padding: 20,
+        marginBottom: 20,
+        overflow: 'hidden',
+        shadowColor: colors.navy,
+        shadowOpacity: 0.22,
+        shadowRadius: 18,
+        shadowOffset: { width: 0, height: 10 },
+        elevation: 8,
     },
-    statusTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-    statusCaption: { fontFamily: fonts.bold, fontSize: 11, color: colors.muted, letterSpacing: 0.8 },
-    statusTitle: { fontFamily: fonts.extrabold, fontSize: 20, color: colors.navy, marginTop: 2 },
-    statusBadge: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
-    statusBadgeText: { fontFamily: fonts.bold, fontSize: 11 },
+    heroGlow: {
+        position: 'absolute',
+        top: -40,
+        right: -30,
+        width: 150,
+        height: 150,
+        borderRadius: 75,
+        backgroundColor: 'rgba(255,255,255,0.08)',
+    },
+    heroTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+    heroLabelRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 6 },
+    heroStatusPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        borderRadius: 999,
+        paddingHorizontal: 10,
+        paddingVertical: 4,
+    },
+    heroDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#fff' },
+    heroStatusText: { fontFamily: fonts.extrabold, fontSize: 10.5, letterSpacing: 0.6 },
+    heroPlanName: { fontFamily: fonts.extrabold, fontSize: 22, color: '#fff' },
 
-    daysRow: {
+    daysBadge: {
+        backgroundColor: 'rgba(255,255,255,0.14)',
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.22)',
+        borderRadius: 16,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        alignItems: 'center',
+        minWidth: 82,
+    },
+    daysBadgeNum: { fontFamily: fonts.extrabold, fontSize: 22, color: '#fff', lineHeight: 24 },
+    daysBadgeLabel: { fontFamily: fonts.bold, fontSize: 9.5, color: 'rgba(255,255,255,0.85)', letterSpacing: 0.5, marginTop: 2 },
+
+    heroProgressTrack: {
+        height: 7,
+        backgroundColor: 'rgba(255,255,255,0.18)',
+        borderRadius: 999,
+        marginTop: 16,
+        overflow: 'hidden',
+    },
+    heroProgressFill: { height: '100%', borderRadius: 999 },
+
+    heroDatesRow: {
         flexDirection: 'row',
         justifyContent: 'space-between',
-        alignItems: 'center',
         marginTop: 12,
         gap: 8,
         flexWrap: 'wrap',
     },
-    daysCount: { fontFamily: fonts.bold, fontSize: 13.5, color: colors.navy },
-    daysSub: { fontFamily: fonts.medium, fontSize: 12, color: colors.muted },
+    heroDateChip: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+    heroDateText: { fontFamily: fonts.medium, fontSize: 12, color: 'rgba(255,255,255,0.86)' },
 
-    progressTrack: {
-        height: 7,
-        backgroundColor: '#EEF1F6',
-        borderRadius: 999,
-        marginTop: 10,
-        overflow: 'hidden',
+    sectionHead: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'baseline',
+        marginBottom: 14,
+        paddingHorizontal: 2,
     },
-    progressFill: { height: '100%', borderRadius: 999 },
-    dateRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 },
-    dateText: { fontFamily: fonts.medium, fontSize: 11.5, color: colors.muted },
+    sectionTitle: { fontFamily: fonts.extrabold, fontSize: 17, color: colors.navy },
+    sectionSub: { fontFamily: fonts.medium, fontSize: 12, color: colors.muted },
 
     warnBox: {
         flexDirection: 'row',
@@ -599,50 +753,93 @@ const s = StyleSheet.create({
     loadingBox: { alignItems: 'center', paddingVertical: 40 },
     loadingText: { fontFamily: fonts.medium, fontSize: 13, color: colors.muted, marginTop: 10 },
 
+    /* Plan Cards */
     planCard: {
         backgroundColor: colors.card,
-        borderRadius: 20,
-        padding: 18,
-        marginBottom: 16,
+        borderRadius: 22,
+        padding: 20,
+        marginBottom: 18,
         borderWidth: 1,
-        borderColor: '#EEF1F6',
+        borderColor: '#E8ECF2',
         ...shadow,
     },
-    planCardFeatured: { borderColor: colors.orange, borderWidth: 1.5 },
-    planCardActive: { borderColor: colors.success, borderWidth: 1.5 },
+    planCardFeatured: { borderColor: colors.orange, borderWidth: 1.8 },
+    planCardActive: {
+        backgroundColor: '#F0FDF4',
+        borderColor: '#16A34A',
+        borderWidth: 2,
+        shadowColor: '#16A34A',
+        shadowOpacity: 0.18,
+        shadowRadius: 18,
+        elevation: 6,
+    },
 
     ribbon: {
         position: 'absolute',
-        top: -10,
-        right: 14,
+        top: -11,
+        right: 16,
         flexDirection: 'row',
         alignItems: 'center',
         gap: 4,
         backgroundColor: colors.orange,
         borderRadius: 999,
-        paddingHorizontal: 10,
+        paddingHorizontal: 11,
         paddingVertical: 4,
     },
-    ribbonText: { fontFamily: fonts.bold, fontSize: 10, color: '#fff', letterSpacing: 0.4 },
+    ribbonActive: {
+        backgroundColor: '#16A34A',
+        paddingHorizontal: 12,
+        paddingVertical: 5,
+    },
+    ribbonText: { fontFamily: fonts.extrabold, fontSize: 10, color: '#fff', letterSpacing: 0.5 },
 
-    planName: { fontFamily: fonts.extrabold, fontSize: 18, color: colors.navy },
-    planTagline: { fontFamily: fonts.medium, fontSize: 12.5, color: colors.muted, marginTop: 2 },
+    planHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', paddingRight: 90 },
+    planName: { fontFamily: fonts.extrabold, fontSize: 19, color: colors.navy },
+    secondaryTag: {
+        backgroundColor: '#FFF4E5',
+        borderRadius: 999,
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+    },
+    secondaryTagText: { fontFamily: fonts.bold, fontSize: 10, color: colors.orangeDark },
+    planTagline: { fontFamily: fonts.medium, fontSize: 12.5, color: colors.muted, marginTop: 3 },
 
-    priceRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, marginTop: 12 },
-    price: { fontFamily: fonts.extrabold, fontSize: 28, color: colors.navy },
-    cycle: { fontFamily: fonts.medium, fontSize: 13, color: colors.muted, marginBottom: 5 },
+    priceRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, marginTop: 14, flexWrap: 'wrap' },
+    price: { fontFamily: fonts.extrabold, fontSize: 30, color: colors.navy, lineHeight: 34 },
+    cycle: { fontFamily: fonts.medium, fontSize: 13.5, color: colors.muted, marginBottom: 4 },
     strike: {
         fontFamily: fonts.medium,
         fontSize: 14,
         color: colors.muted,
         textDecorationLine: 'line-through',
         marginBottom: 4,
-        marginLeft: 4,
+        marginLeft: 2,
     },
+    saveChip: {
+        backgroundColor: '#DCFCE7',
+        borderRadius: 999,
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        marginBottom: 4,
+    },
+    saveChipText: { fontFamily: fonts.extrabold, fontSize: 11, color: '#15803D' },
 
-    features: { marginTop: 14, gap: 8 },
+    activeStrip: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        backgroundColor: '#DCFCE7',
+        borderRadius: 12,
+        paddingHorizontal: 12,
+        paddingVertical: 9,
+        marginTop: 14,
+    },
+    activeStripDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#16A34A' },
+    activeStripText: { flex: 1, fontFamily: fonts.bold, fontSize: 12.5, color: '#15803D' },
+
+    features: { marginTop: 16, gap: 9 },
     featureRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-    featureText: { flex: 1, fontFamily: fonts.medium, fontSize: 13, color: colors.navy, lineHeight: 18 },
+    featureText: { flex: 1, fontFamily: fonts.medium, fontSize: 13.5, color: colors.navy, lineHeight: 19 },
 
     freeFooter: {
         marginTop: 16,
@@ -654,14 +851,20 @@ const s = StyleSheet.create({
         paddingHorizontal: 12,
         paddingVertical: 11,
     },
+    freeFooterActive: {
+        backgroundColor: '#DCFCE7',
+    },
     freeFooterText: { fontFamily: fonts.bold, fontSize: 13, color: colors.navy },
 
-    cta: { marginTop: 18, height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-    ctaPrimary: { backgroundColor: colors.orange },
-    ctaOutline: { backgroundColor: 'transparent', borderWidth: 1.5, borderColor: colors.navy },
-    ctaText: { fontFamily: fonts.bold, fontSize: 14.5 },
-    ctaTextPrimary: { color: '#fff' },
-    ctaTextOutline: { color: colors.navy },
+    ctaGrad: {
+        height: 50,
+        borderRadius: 14,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+    },
+    ctaGradText: { fontFamily: fonts.bold, fontSize: 14.5, color: '#fff' },
 
     historyCard: {
         backgroundColor: '#fff',
@@ -673,6 +876,14 @@ const s = StyleSheet.create({
     historyTitle: { fontFamily: fonts.extrabold, fontSize: 15, color: colors.navy, marginBottom: 8 },
     historyRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10 },
     historyBorder: { borderTopWidth: 1, borderTopColor: '#EEF1F6' },
+    historyIcon: {
+        width: 34,
+        height: 34,
+        borderRadius: 10,
+        backgroundColor: '#F4F6FA',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
     historyPlan: { fontFamily: fonts.bold, fontSize: 13.5, color: colors.navy },
     historyMeta: { fontFamily: fonts.medium, fontSize: 11.5, color: colors.muted, marginTop: 2 },
     historyAmount: { fontFamily: fonts.extrabold, fontSize: 14, color: colors.navy },
@@ -688,6 +899,14 @@ const s = StyleSheet.create({
         padding: 14,
         marginTop: 4,
         ...shadow,
+    },
+    helpIconBox: {
+        width: 40,
+        height: 40,
+        borderRadius: 12,
+        backgroundColor: '#EFF6FF',
+        alignItems: 'center',
+        justifyContent: 'center',
     },
     helpTitle: { fontFamily: fonts.bold, fontSize: 14, color: colors.navy },
     helpSub: { fontFamily: fonts.medium, fontSize: 12, color: colors.muted, marginTop: 2 },

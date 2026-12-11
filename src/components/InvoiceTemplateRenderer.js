@@ -41,9 +41,20 @@ function resolveInvoiceContext(sale = {}, settings = {}, businessInfo = {}) {
     '';
 
   const items = Array.isArray(sale?.items) ? sale.items : [];
-  const subtotal = parseFloat(sale?.subtotal ?? sale?.total_amount ?? sale?.total ?? 0);
   const discountAmount = parseFloat(sale?.discount_amount ?? sale?.discount ?? 0);
   const grandTotal = parseFloat(sale?.grand_total ?? sale?.total_amount ?? sale?.total ?? 0);
+  const computedGrossSubtotal = items.reduce((sum, it) => {
+    const q = parseFloat(it.quantity ?? it.qty ?? 1) || 0;
+    const r = parseFloat(it.unit_price ?? it.price ?? 0) || 0;
+    return sum + q * r;
+  }, 0);
+  const rawSubtotal = sale?.subtotal !== undefined && sale?.subtotal !== null ? parseFloat(sale.subtotal) : NaN;
+  const subtotal =
+    Number.isFinite(rawSubtotal) && rawSubtotal > 0
+      ? rawSubtotal
+      : computedGrossSubtotal > 0
+        ? computedGrossSubtotal
+        : grandTotal + discountAmount;
   const invoiceNo = String(sale?.invoice_number || sale?.no || sale?.id || '001');
   const saleDate = sale?.sale_date || sale?.date || 'Today';
   const paymentMode = sale?.payment_mode || sale?.payment_method || sale?.payment || 'Cash / UPI';
@@ -168,7 +179,7 @@ function ModernSlateTemplate({ ctx }) {
           <Text style={[styles.tableCol, styles.colTotal]}>Amount</Text>
         </View>
         {items.map((it, idx) => {
-          const lineDisc = parseFloat(it.discount || 0);
+          const lineDisc = parseFloat(it.discount_amount ?? it.discount ?? 0);
           const qty = it.quantity ?? it.qty ?? 1;
           const rate = it.unit_price ?? it.price ?? 0;
           const total = it.line_total ?? rate * qty;
@@ -476,8 +487,8 @@ function CreativeAccentTemplate({ ctx }) {
                   <Text style={styles.customerName}>{it.product_name || it.name || `Product #${it.product_id || idx + 1}`}</Text>
                   <Text style={styles.metaSub}>
                     Rate: {formatInvoiceCurrency(rate)}
-                    {prefs.showDiscount && parseFloat(it.discount || 0) > 0
-                      ? `  •  Disc -${formatInvoiceCurrency(it.discount)}`
+                    {prefs.showDiscount && parseFloat(it.discount_amount ?? it.discount ?? 0) > 0
+                      ? `  •  Disc -${formatInvoiceCurrency(it.discount_amount ?? it.discount)}`
                       : ''}
                   </Text>
                 </View>
@@ -739,9 +750,9 @@ function MinimalistCleanTemplate({ ctx }) {
                 <Text style={[styles.customerName, { fontSize: 12.5 }]}>
                   {it.product_name || it.name || `Product #${it.product_id || idx + 1}`}
                 </Text>
-                {prefs.showDiscount && parseFloat(it.discount || 0) > 0 ? (
+                {prefs.showDiscount && parseFloat(it.discount_amount ?? it.discount ?? 0) > 0 ? (
                   <Text style={[styles.discNote, { color: accentColor }]}>
-                    Discount -{formatInvoiceCurrency(it.discount)}
+                    Discount -{formatInvoiceCurrency(it.discount_amount ?? it.discount)}
                   </Text>
                 ) : null}
               </View>
@@ -898,7 +909,7 @@ function ExecutiveDetailedTemplate({ ctx }) {
                 </Text>
                 {prefs.showDiscount ? (
                   <Text style={[styles.classicGridCell, { width: 46, textAlign: 'right', paddingHorizontal: 4, borderRightColor: borderCol, paddingVertical: cellPad }]}>
-                    {parseFloat(it.discount || 0) > 0 ? formatInvoiceCurrency(it.discount) : '—'}
+                    {parseFloat(it.discount_amount ?? it.discount ?? 0) > 0 ? formatInvoiceCurrency(it.discount_amount ?? it.discount) : '—'}
                   </Text>
                 ) : null}
                 <Text style={[styles.classicGridCell, styles.boldDark, { width: 64, textAlign: 'right', paddingHorizontal: 4, borderRightWidth: 0, paddingVertical: cellPad }]}>

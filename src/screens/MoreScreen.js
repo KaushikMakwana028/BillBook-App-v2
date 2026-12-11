@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-    Alert,
     Animated,
     Easing,
     Pressable,
@@ -13,6 +12,7 @@ import { Ionicons } from '@expo/vector-icons';
 
 import { Header } from '../components/Header';
 import { useAuth } from '../context/AuthContext';
+import { useAppAlert } from '../context/AlertContext';
 import { subscriptionService } from '../services/subscriptionService';
 import { colors, fonts } from '../theme';
 
@@ -77,15 +77,32 @@ const ITEMS = [
     {
         key: 'About',
         title: 'About',
-        sub: 'App info, terms & privacy',
+        sub: 'Company details & app info',
         icon: 'information-circle',
         color: colors.navy,
         screen: 'About',
+    },
+    {
+        key: 'PrivacyPolicy',
+        title: 'Privacy Policy',
+        sub: 'How we handle & protect data',
+        icon: 'shield-checkmark',
+        color: colors.blue,
+        screen: 'PrivacyPolicy',
+    },
+    {
+        key: 'TermsConditions',
+        title: 'Terms & Conditions',
+        sub: 'Usage rules, trial & billing terms',
+        icon: 'reader',
+        color: colors.orangeDark,
+        screen: 'TermsConditions',
     },
 ];
 
 export default function MoreScreen({ navigation }) {
     const { user, signOut } = useAuth();
+    const { showAlert } = useAppAlert();
     const isGuest = Boolean(user?.isGuest);
     const [fetchedSubscription, setFetchedSubscription] = useState(null);
     const [intro] = useState(() => new Animated.Value(0));
@@ -144,28 +161,18 @@ export default function MoreScreen({ navigation }) {
     const rest = ITEMS.filter((i) => !i.top);
 
     const onLogout = () =>
-        Alert.alert('Log out?', 'You will need to sign in again to access your data.', [
-            { text: 'Cancel', style: 'cancel' },
-            { text: 'Log out', style: 'destructive', onPress: () => signOut() },
-        ]);
-
-    const onDeleteAccount = () =>
-        Alert.alert(
-            'Delete account?',
-            'This permanently removes your account, invoices, customers, and products. This cannot be undone.',
-            [
+        showAlert({
+            type: 'confirm',
+            icon: 'log-out-outline',
+            title: 'Log out?',
+            message: 'You will need to sign in again to access your data.',
+            buttons: [
                 { text: 'Cancel', style: 'cancel' },
-                {
-                    text: 'Delete account',
-                    style: 'destructive',
-                    onPress: () => {
-                        // TODO: call DELETE /account — on success then signOut()
-                        signOut();
-                        Alert.alert('Account deleted', 'Your account has been removed.');
-                    },
-                },
-            ]
-        );
+                { text: 'Log out', style: 'destructive', onPress: () => signOut() },
+            ],
+        });
+
+    const onDeleteAccount = () => navigation.navigate('DeleteAccount');
 
     return (
         <View style={s.screen}>

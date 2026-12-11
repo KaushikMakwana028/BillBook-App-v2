@@ -73,13 +73,16 @@ const normalizeSale = (sale) => {
                   name: it.product_name || it.name || `Item #${it.product_id || ''}`,
                   qty,
                   rate,
-                  discount: Number(it.discount ?? 0) || 0,
+                  discount: Number(it.discount_amount ?? it.discount ?? 0) || 0,
+                  discount_amount: Number(it.discount_amount ?? it.discount ?? 0) || 0,
                   amount: Number(it.line_total ?? it.amount ?? rate * qty) || 0,
               };
           })
         : [];
 
-    const amount = parseFloat(sale.total_amount ?? sale.grand_total ?? 0) || 0;
+    const amount = parseFloat(sale.grand_total ?? sale.total_amount ?? 0) || 0;
+    const subtotal = parseFloat(sale.subtotal ?? 0) || 0;
+    const discountVal = parseFloat(sale.discount_amount ?? sale.discount ?? 0) || 0;
     return {
         id: sale.id,
         no: String(sale.invoice_number || sale.no || sale.id),
@@ -89,7 +92,10 @@ const normalizeSale = (sale) => {
         customer_address: sale.customer_address || '',
         status: statusLabel,
         amount,
-        discount: parseFloat(sale.discount_amount ?? sale.discount ?? 0) || 0,
+        grand_total: amount,
+        subtotal,
+        discount: discountVal,
+        discount_amount: discountVal,
         items,
         itemCount: Number(sale.items_count ?? sale.item_count ?? items.length) || items.length,
         invoice_pdf_url: sale.invoice_pdf_url || sale.print_invoice_url || '',

@@ -14,6 +14,7 @@ export const ENDPOINTS = {
   REGISTER: 'api/register',
   REGISTER_VERIFY_OTP: 'api/register-verify-otp',
   LOGOUT: 'api/logout',
+  DELETE_ACCOUNT: 'api/delete-account',
   GET_MY_PROFILE: 'api/get-my-profile',
   UPDATE_MY_PROFILE: 'api/update-my-profile',
 
@@ -70,6 +71,11 @@ export const ENDPOINTS = {
   GET_MY_SUBSCRIPTION: 'api/my-subscription',
   CREATE_SUBSCRIPTION_ORDER: 'api/create-subscription-order',
   VERIFY_SUBSCRIPTION_PAYMENT: 'api/verify-subscription-payment',
+
+  // Legal Documents
+  GET_PRIVACY_POLICY: 'api/privacy-policy',
+  GET_TERMS_CONDITIONS: 'api/terms-and-conditions',
+  GET_LEGAL_PAGE: 'api/legal-page',
 };
 
 export default {

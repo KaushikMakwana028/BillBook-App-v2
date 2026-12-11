@@ -97,11 +97,11 @@ const CONTACTS = [
 ].filter(Boolean);
 
 const LINKS = [
-    COMPANY.privacyUrl && { key: 'pp', icon: 'shield-checkmark-outline', label: 'Privacy Policy', url: COMPANY.privacyUrl },
-    COMPANY.termsUrl && { key: 'tc', icon: 'document-text-outline', label: 'Terms & Conditions', url: COMPANY.termsUrl },
-].filter(Boolean);
+    { key: 'pp', icon: 'shield-checkmark-outline', label: 'Privacy Policy', sub: 'How we protect your business data', screen: 'PrivacyPolicy', url: COMPANY.privacyUrl },
+    { key: 'tc', icon: 'document-text-outline', label: 'Terms & Conditions', sub: 'Rules, trial & subscription terms', screen: 'TermsConditions', url: COMPANY.termsUrl },
+];
 
-export default function AboutScreen() {
+export default function AboutScreen({ navigation }) {
     const version = Constants.expoConfig?.version ?? '1.0.0';
 
     return (
@@ -183,13 +183,18 @@ export default function AboutScreen() {
                                 {LINKS.map((l, i) => (
                                     <Pressable
                                         key={l.key}
-                                        accessibilityRole="link"
+                                        accessibilityRole="button"
                                         accessibilityLabel={l.label}
-                                        onPress={() => open(l.url)}
+                                        onPress={() => (l.screen ? navigation.navigate(l.screen) : open(l.url))}
                                         style={({ pressed }) => [s.linkRow, i > 0 && s.rowBorder, pressed && { opacity: 0.75 }]}
                                     >
-                                        <Ionicons name={l.icon} size={20} color={colors.navy} />
-                                        <Text style={s.linkText}>{l.label}</Text>
+                                        <View style={[s.contactIcon, { backgroundColor: colors.navy + '14' }]}>
+                                            <Ionicons name={l.icon} size={19} color={colors.navy} />
+                                        </View>
+                                        <View style={{ flex: 1 }}>
+                                            <Text style={s.linkText}>{l.label}</Text>
+                                            {l.sub ? <Text style={s.linkSub}>{l.sub}</Text> : null}
+                                        </View>
                                         <Ionicons name="chevron-forward" size={18} color={colors.muted} />
                                     </Pressable>
                                 ))}

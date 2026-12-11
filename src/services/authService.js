@@ -42,6 +42,10 @@ export const authService = {
       return { status: true };
     }
   },
+
+  deleteAccount: async (confirmText = 'DELETE') => {
+    return await apiClient.post(ENDPOINTS.DELETE_ACCOUNT, { confirm_text: confirmText });
+  },
 };
 
 export default authService;

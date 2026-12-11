@@ -9,3 +9,4 @@ export { default as productService } from './productService';
 export { default as invoiceService } from './invoiceService';
 export { default as whatsappService } from './whatsappService';
 export { default as subscriptionService } from './subscriptionService';
+export { default as legalService } from './legalService';

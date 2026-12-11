@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert } from 'react-native';
 
 import { useAuth } from './AuthContext';
+import { useAppAlert } from './AlertContext';
 import { apiClient } from '../services/apiClient';
 import { subscriptionService } from '../services/subscriptionService';
 import { RazorpayCheckoutModal } from '../components/RazorpayCheckoutModal';
@@ -12,6 +12,7 @@ const PaymentContext = createContext(null);
 
 export function PaymentProvider({ children }) {
   const { user, loading: authLoading, updateUser, refreshProfile } = useAuth();
+  const { showAlert } = useAppAlert();
   const userId = user?.id ?? null;
   const isGuest = Boolean(user?.isGuest);
 
@@ -85,25 +86,28 @@ export function PaymentProvider({ children }) {
         }
 
         if (!silent) {
-          Alert.alert(
-            'Payment Pending',
-            res?.message || 'Payment has not been completed yet. Complete payment in checkout or try again.'
-          );
+          showAlert({
+            type: 'warning',
+            icon: 'time-outline',
+            title: 'Payment Pending',
+            message: res?.message || 'Payment has not been completed yet. Complete payment in checkout or try again.',
+          });
         }
         return false;
       } catch (err) {
         if (!silent) {
-          Alert.alert(
-            'Verification Error',
-            err?.response?.data?.message || err?.message || 'Could not verify payment right now.'
-          );
+          showAlert({
+            type: 'danger',
+            title: 'Verification Error',
+            message: err?.response?.data?.message || err?.message || 'Could not verify payment right now.',
+          });
         }
         return false;
       } finally {
         setVerifying(false);
       }
     },
-    [applyActivatedSubscription, checkoutOrder, isGuest]
+    [applyActivatedSubscription, checkoutOrder, isGuest, showAlert]
   );
 
   // Low-RAM / background kill recovery on app cold start
@@ -159,14 +163,21 @@ export function PaymentProvider({ children }) {
     async (plan) => {
       if (!plan) return;
       if (plan.is_free || Number(plan.price) <= 0) {
-        Alert.alert(
-          'Free 30-Day Trial',
-          'Your 30-day Free Trial is automatically counted from your account creation date.'
-        );
+        showAlert({
+          type: 'info',
+          icon: 'gift-outline',
+          title: 'Free 30-Day Trial',
+          message: 'Your 30-day Free Trial is automatically counted from your account creation date.',
+        });
         return;
       }
       if (isGuest || !userId) {
-        Alert.alert('Sign In Required', 'Please sign in to subscribe to a paid plan.');
+        showAlert({
+          type: 'warning',
+          icon: 'person-circle-outline',
+          title: 'Sign In Required',
+          message: 'Please sign in to subscribe to a paid plan.',
+        });
         return;
       }
 
@@ -174,7 +185,11 @@ export function PaymentProvider({ children }) {
       try {
         const res = await subscriptionService.createSubscriptionOrder(plan.id);
         if (!res?.status || !res?.data?.checkout_url || !res?.data?.order_id) {
-          Alert.alert('Checkout Error', res?.message || 'Could not start Razorpay checkout.');
+          showAlert({
+            type: 'danger',
+            title: 'Checkout Error',
+            message: res?.message || 'Could not start Razorpay checkout.',
+          });
           return;
         }
 
@@ -192,15 +207,16 @@ export function PaymentProvider({ children }) {
         setCheckoutOrder(orderInfo);
         setCheckoutVisible(true);
       } catch (err) {
-        Alert.alert(
-          'Payment Error',
-          err?.response?.data?.message || err?.message || 'Unable to initiate Razorpay payment.'
-        );
+        showAlert({
+          type: 'danger',
+          title: 'Payment Error',
+          message: err?.response?.data?.message || err?.message || 'Unable to initiate Razorpay payment.',
+        });
       } finally {
         setCreatingOrderPlanId(null);
       }
     },
-    [isGuest, userId]
+    [isGuest, showAlert, userId]
   );
 
   const handleCloseCheckout = useCallback(async (explicitCancel) => {

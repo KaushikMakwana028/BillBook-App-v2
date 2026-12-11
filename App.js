@@ -13,6 +13,7 @@ import {
 } from '@expo-google-fonts/urbanist';
 
 import { AuthProvider } from './src/context/AuthContext';
+import { AlertProvider } from './src/context/AlertContext';
 import { PaymentProvider } from './src/context/PaymentContext';
 import AppNavigator from './src/navigation/AppNavigator';
 import SplashScreen from './src/screens/SplashScreen';
@@ -33,21 +34,23 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <AuthProvider>
-        <PaymentProvider>
-          <View style={{ flex: 1, backgroundColor: colors.bg }}>
-            <StatusBar style="dark" />
+      <AlertProvider>
+        <AuthProvider>
+          <PaymentProvider>
+            <View style={{ flex: 1, backgroundColor: colors.bg }}>
+              <StatusBar style="dark" />
 
-            {ready && splashFinished ? (
-              <AppNavigator />
-            ) : (
-              <SplashScreen
-                onFinish={() => setSplashFinished(true)}
-              />
-            )}
-          </View>
-        </PaymentProvider>
-      </AuthProvider>
+              {ready && splashFinished ? (
+                <AppNavigator />
+              ) : (
+                <SplashScreen
+                  onFinish={() => setSplashFinished(true)}
+                />
+              )}
+            </View>
+          </PaymentProvider>
+        </AuthProvider>
+      </AlertProvider>
     </SafeAreaProvider>
   );
 }

@@ -105,7 +105,8 @@ export default function InvoiceDetailScreen({ navigation, route }) {
                               quantity: qty,
                               rate,
                               unit_price: rate,
-                              discount: Number(it.discount ?? 0) || 0,
+                              discount: Number(it.discount_amount ?? it.discount ?? 0) || 0,
+                              discount_amount: Number(it.discount_amount ?? it.discount ?? 0) || 0,
                               amount: Number(it.line_total ?? it.amount ?? rate * qty) || 0,
                               line_total: Number(it.line_total ?? it.amount ?? rate * qty) || 0,
                           };
@@ -164,9 +165,30 @@ export default function InvoiceDetailScreen({ navigation, route }) {
     const bizMobile = user?.mobile || user?.phone || FALLBACK_BUSINESS.mobile;
 
     const st = statusStyle(status);
-    const subtotal = items.reduce((sum, it) => sum + (it?.amount ?? it?.line_total ?? 0), 0);
-    const discount = Number(inv.discount ?? inv.discount_amount ?? 0);
-    const grand = Math.max(0, subtotal - discount) || Number(inv.amount ?? inv.grand_total ?? 0);
+    const lineGrossTotal = items.reduce(
+        (sum, it) => sum + (Number(it?.rate ?? it?.unit_price ?? 0) || 0) * (Number(it?.qty ?? it?.quantity ?? 1) || 1),
+        0
+    );
+    const lineNetTotal = items.reduce(
+        (sum, it) => sum + (Number(it?.amount ?? it?.line_total ?? 0) || 0),
+        0
+    );
+    const lineDiscountTotal = items.reduce(
+        (sum, it) => sum + (Number(it?.discount_amount ?? it?.discount ?? 0) || 0),
+        0
+    );
+    const serverSubtotal = Number(inv.subtotal ?? 0) || 0;
+    const serverDiscount = Number(inv.discount_amount ?? inv.discount ?? 0) || 0;
+    const serverGrand = Number(inv.grand_total ?? inv.amount ?? 0) || 0;
+
+    const discount = serverDiscount > 0 ? serverDiscount : lineDiscountTotal;
+    const subtotal =
+        serverSubtotal > 0
+            ? serverSubtotal
+            : lineGrossTotal > 0
+            ? lineGrossTotal
+            : lineNetTotal + discount;
+    const grand = serverGrand > 0 ? serverGrand : Math.max(0, subtotal - discount);
     const paid = status === 'Paid' ? grand : 0;
     const balance = grand - paid;
 
@@ -188,7 +210,7 @@ export default function InvoiceDetailScreen({ navigation, route }) {
             product_name: it.product_name || it.name || `Item ${idx + 1}`,
             quantity: it.quantity ?? it.qty ?? 1,
             unit_price: it.unit_price ?? it.rate ?? it.price ?? 0,
-            discount: it.discount ?? 0,
+            discount: it.discount_amount ?? it.discount ?? 0,
             line_total: it.line_total ?? it.amount ?? 0,
         })),
     };
@@ -351,6 +373,9 @@ export default function InvoiceDetailScreen({ navigation, route }) {
                                     <Text style={s.itemName}>{it?.name ?? 'Item'}</Text>
                                     <Text style={s.itemSub}>
                                         {it?.qty ?? 0} × {money(it?.rate ?? 0)}
+                                        {Number(it?.discount_amount ?? it?.discount ?? 0) > 0
+                                            ? `  ·  Disc: -${money(it.discount_amount ?? it.discount)}`
+                                            : ''}
                                     </Text>
                                 </View>
                                 <Text style={s.itemAmount}>{money(it?.amount ?? 0)}</Text>

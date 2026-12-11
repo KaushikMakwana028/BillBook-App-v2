@@ -1,9 +1,10 @@
 import React, { useEffect, useRef } from 'react';
-import { Alert, Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../context/AuthContext';
+import { useAppAlert } from '../context/AlertContext';
 import { colors, fonts } from '../theme';
 
 // route name -> [active icon, inactive icon, label]
@@ -72,6 +73,7 @@ function TabItem({ focused, tab, onPress, locked = false }) {
 export default function BottomBar({ state, navigation, onAddPress }) {
     const insets = useSafeAreaInsets();
     const { isPlanExpired } = useAuth();
+    const { showAlert } = useAppAlert();
     const addScale = useRef(new Animated.Value(1)).current;
 
     if (!state || !Array.isArray(state.routes) || !navigation) return null;
@@ -80,17 +82,20 @@ export default function BottomBar({ state, navigation, onAddPress }) {
         Animated.spring(addScale, { toValue: v, useNativeDriver: true, speed: 30, bounciness: 6 }).start();
 
     const promptBuyPlan = () => {
-        Alert.alert(
-            'Plan Expired',
-            'Your plan has expired. Please buy a plan to continue.',
-            [
+        showAlert({
+            type: 'warning',
+            icon: 'lock-closed',
+            title: 'Plan Expired',
+            message: 'Your plan has expired. Please buy a plan to unlock invoices, customers, products, and billing.',
+            buttons: [
                 { text: 'Cancel', style: 'cancel' },
                 {
                     text: 'Buy Plan',
+                    style: 'primary',
                     onPress: () => navigation.navigate('Subscriptions'),
                 },
-            ]
-        );
+            ],
+        });
     };
 
     const items = state.routes.map((route, index) => {

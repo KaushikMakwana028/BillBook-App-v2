@@ -20,6 +20,7 @@ import Svg, { Defs, LinearGradient as SvgGradient, Path, Stop } from 'react-nati
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Header } from '../components/Header';
 import { useAuth } from '../context/AuthContext';
+import { useAppAlert } from '../context/AlertContext';
 import { homeService } from '../services/homeService';
 import { colors, fonts } from '../theme';
 
@@ -116,6 +117,7 @@ const IOS_PICKER_H = 190;
 
 export default function DashboardScreen({ navigation }) {
     const { user, signOut, isPlanExpired, updateUser } = useAuth();
+    const { showAlert } = useAppAlert();
     const insets = useSafeAreaInsets();
 
     const [period, setPeriod] = useState('This Year');
@@ -473,21 +475,29 @@ export default function DashboardScreen({ navigation }) {
     ];
 
     const promptBuyPlan = () => {
-        Alert.alert(
-            'Plan Expired',
-            'Your plan has expired. Please buy a plan to continue.',
-            [
+        showAlert({
+            type: 'warning',
+            icon: 'lock-closed',
+            title: 'Plan Expired',
+            message: 'Your plan has expired. Please buy a plan to unlock all features.',
+            buttons: [
                 { text: 'Cancel', style: 'cancel' },
-                { text: 'Buy Plan', onPress: () => navigation.navigate('Subscriptions') },
-            ]
-        );
+                { text: 'Buy Plan', style: 'primary', onPress: () => navigation.navigate('Subscriptions') },
+            ],
+        });
     };
 
     const confirmLogout = () => {
-        Alert.alert('Log out?', 'You will need to sign in again to access your account.', [
-            { text: 'Cancel', style: 'cancel' },
-            { text: 'Log out', style: 'destructive', onPress: () => signOut() },
-        ]);
+        showAlert({
+            type: 'confirm',
+            icon: 'log-out-outline',
+            title: 'Log out?',
+            message: 'You will need to sign in again to access your account.',
+            buttons: [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Log out', style: 'destructive', onPress: () => signOut() },
+            ],
+        });
     };
 
     const guardedNavigate = (screen, params) => {

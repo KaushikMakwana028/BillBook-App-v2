@@ -26,6 +26,9 @@ import WhatsAppConnectScreen from '../screens/WhatsAppConnectScreen';
 import SupportScreen from '../screens/SupportScreen';
 import AboutScreen from '../screens/AboutScreen';
 import SubscriptionsScreen from '../screens/SubscriptionsScreen';
+import DeleteAccountScreen from '../screens/DeleteAccountScreen';
+import PrivacyPolicyScreen from '../screens/PrivacyPolicyScreen';
+import TermsConditionsScreen from '../screens/TermsConditionsScreen';
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
@@ -83,6 +86,8 @@ export default function AppNavigator() {
                         <>
                             <Stack.Screen name="Main" component={MainTabs} />
                             <Stack.Screen name="Subscriptions" component={SubscriptionsScreen} options={{ animation: 'slide_from_right' }} />
+                            <Stack.Screen name="PrivacyPolicy" component={PrivacyPolicyScreen} options={{ animation: 'slide_from_right' }} />
+                            <Stack.Screen name="TermsConditions" component={TermsConditionsScreen} options={{ animation: 'slide_from_right' }} />
                         </>
                     ) : (
                         <>
@@ -98,6 +103,9 @@ export default function AppNavigator() {
                             <Stack.Screen name="Support" component={SupportScreen} options={{ animation: 'slide_from_right' }} />
                             <Stack.Screen name="About" component={AboutScreen} options={{ animation: 'slide_from_right' }} />
                             <Stack.Screen name="Subscriptions" component={SubscriptionsScreen} options={{ animation: 'slide_from_right' }} />
+                            <Stack.Screen name="DeleteAccount" component={DeleteAccountScreen} options={{ animation: 'slide_from_right' }} />
+                            <Stack.Screen name="PrivacyPolicy" component={PrivacyPolicyScreen} options={{ animation: 'slide_from_right' }} />
+                            <Stack.Screen name="TermsConditions" component={TermsConditionsScreen} options={{ animation: 'slide_from_right' }} />
                         </>
                     )
                 ) : (
@@ -105,6 +113,8 @@ export default function AppNavigator() {
                         <Stack.Screen name="Login" component={LoginScreen} />
                         <Stack.Screen name="Signup" component={SignupScreen} />
                         <Stack.Screen name="VerifyOtp" component={VerifyOtpScreen} />
+                        <Stack.Screen name="PrivacyPolicy" component={PrivacyPolicyScreen} options={{ animation: 'slide_from_right' }} />
+                        <Stack.Screen name="TermsConditions" component={TermsConditionsScreen} options={{ animation: 'slide_from_right' }} />
                     </>
                 )}
             </Stack.Navigator>
